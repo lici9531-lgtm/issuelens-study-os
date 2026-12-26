@@ -1,0 +1,974 @@
+Python 后端 + AI 应用实习核心复习教材 · IssueLens 项目贯通版
+W02–W03 核心精讲：数据库底层原理、高频手写 SQL 与
+混合检索地基
+本地实验基准：    PostgreSQL 16，已导入 pydantic/pydantic 仓库的 issues 表（5,856 行）与
+issue_signals 表（5,856 行），联合唯一索引 uq_issues_repo_number(repo, issue_number) ，已启
+用   pg_trgm 与 pgvector 1.0.0 。
+口径与阅读约定：数据库八股主背           MySQL InnoDB 口径，同时标注与 PostgreSQL 的关键差异；标注 ★★★ 核心
+必会 为一面最高频考点，★★ 重要进阶 为压测与架构加分项；各篇自测题答案统一收录于第四篇「参考答案附
+
+录」。
+
+
+
+
+第一篇：数据库底层原理（上                     · 主背 MySQL InnoDB + PG 差异）
+    2.3.1 B+Tree 索引结构与优势          ★★★ 核心必会
+
+
+
+1. 痛点直觉
+假设你在      issues 表里查编号为 14506 的工单。如果没有索引，数据库只能像翻一本没有目录的厚
+书一样，从第       1 行一行行往下看，直到第 5,856 行全部扫完——这叫全表扫描（Full Table Scan，
+在 PostgreSQL 里叫 Seq Scan 顺序扫描）。 5,856 行只要几毫秒，但如果以后 IssueLens 接入了
+
+1000 个开源仓库，表里涨到 2000 万行，每查一次都要把几 GB 的数据从硬盘搬进内存过一遍，磁
+盘 I/O（ Input/Output，硬盘读写次数）会瞬间被打爆。
+
+
+为了不用翻完整本书，我们需要在表旁边建一本 目录 ，这就是索引（          “    ”             Index）。
+2. 底层机制：为什么偏偏选 B+Tree，而不是其他结构？
+                                                       支持范围查询     /
+数据结构            大白话原理            磁盘   I/O 表现           ORDER BY / 前缀   最终结论
+
+                                                       LIKE
+全表扫描            没目录，从第     1行    极差（   O(N)，动辄成千       支持，但全靠蛮力硬       小表凑合，大表
+                翻到最后一行           上万次读页）                扫               必崩
+
+
+普通二叉树           每个节点只放     1个    极差（  24 层意味着最坏        支持，但每次跳节点       树太瘦高，不适
+（   BST / 红黑    数据，分左右两叉         24 次磁盘随机 I/O）         都要跨磁盘页          合磁盘
+树）
+
+
+哈希表（     Hash   用哈希函数把键直         等值查询极快（    O(1)，      完全不支持           只适合等值点
+Table）          接算成数组槽位          理想   1 次定位）                           查，做不了通用
+                                                                       索引
+
+
+普通    B-Tree    多路平衡树，但非         较好，但单页能放的键            范围查询需反复回溯       被   B+Tree 全面取
+                叶子节点也存整行         变少，树比     B+Tree 更高   父节点，磁盘随机跳       代
+
+                数据
+
+
+
+
+W02–W03 核心精讲：数据库底层原理、高频手写 SQL 与混合检索地基                                         Page 1 of 19
+                                                     支持范围查询     /
+数据结
+         大白话原理                    磁盘   I/O 表现        ORDER BY / 前缀    最终结论
+构
+                                                     LIKE
+B+Tree                +
+         非叶子节点只存键 指针；所有           极佳（    3~4 层存千万级   原生极快支持（定位起       关系型数据
+         数据只在叶子节点，且叶子双向           数据，仅     3~4 次磁盘   点后顺着链表顺序扫）       库默认索引
+
+         链表相连                     I/O）                                结构
+
+
+
+
+  为什么不用普通二叉树？数据库读写硬盘的最小单位是数据页（            Page）（MySQL InnoDB 默认
+  16 KB，PostgreSQL 默认 8 KB）。二叉树每个节点最多 2 个分支，存 1677 万（约 224）行数据
+  时高达 24 层（若自增插入未平衡甚至退化成链表），每走一层都可能触发一次磁盘随机 I/O，耗
+
+  时爆炸。
+
+  为什么不用哈希表？哈希函数把原本相邻的编号（ 14505 、 14506 、 14507 ）彻底打散，丢失了
+
+  顺序性，导致范围查询（ BETWEEN          / > ）、排序（ ORDER BY ）和前缀模糊匹配（ LIKE
+  'pydantic%' ）全部失效。
+  为什么      B+Tree 比普通 B-Tree 更强？
+    1. 非叶子节点不存整行数据，树极“矮胖”：假设一行 Issue 占 1 KB，普通 B-Tree 一个 16 KB 非
+       叶子页只能塞 16 个键；而 B+Tree 非叶子页只存 “主键（ 8 字节） + 指针（ 6 字节） = 14 字
+
+       节 ”，一页可塞 16384 / 14 ≈ 1170 个键。 3 层 B+Tree 总容量可达 1170 × 1170 × 16 ≈ 2190 万
+
+       行，查任意记录最多 3 次磁盘 I/O（根页常驻内存时仅 1~2 次）。
+
+    2. 叶子节点双向链表相连：查 id BETWEEN 100 AND 500 时，从树顶落到 100 所在叶子后，顺
+     着底部链表顺序向右读到           500 即可，无需反复回溯父节点。
+    3. 查询耗时极稳定：每次查找都走到最底层叶子节点，路径长度恒为树高 H。
+MySQL InnoDB vs PostgreSQL 关键差异：MySQL InnoDB 采用聚簇索引（Clustered Index），
+表数据本身就是按主键组织的 B+Tree，主键叶子直接存整行数据，二级索引叶子存 “索引列值 + 主
+
+键 id ”。 PostgreSQL 采用堆表（ Heap Table），所有索引（含主键索引）本质都是二级索引，叶子
+
+节点存的是指向堆表物理位置的指针 ctid （块号 , 行偏移量）。
+
+
+
+ -- 在 PostgreSQL 中，默认创建的索引类型就是 B-Tree（底层为高并发优化的 Lehman-Yao B+Tree
+ 变体）
+
+ CREATE UNIQUE INDEX uq_issues_repo_number
+ ON issues (repo, issue_number);
+
+
+常见误区与代价：不要给所有列都建索引。每棵索引都需要单独占磁盘空间，每次
+
+INSERT / UPDATE / DELETE 都要同步维护所有相关 B+Tree 的有序性，可能触发页分裂（Page
+Split），拖慢写入并导致空间膨胀。
+
+
+
+
+W02–W03 核心精讲：数据库底层原理、高频手写 SQL 与混合检索地基                                   Page 2 of 19
+ 面试标准   2句
+  1. 数据库选 B+Tree 是为了匹配磁盘按页读写的特性：它的非叶子节点只存索引键和指针而不
+     存整行数据，单页能容纳上千个分支，让千万级数据也能压在 3~4 层高，极大减少磁盘随机
+
+     I/O。
+  2. 相比哈希表不支持范围和排序、普通 B-Tree 范围查询需频繁回溯父节点，B+Tree 把所有数
+     据放在底层叶子节点并用双向链表按序串联，同时兼顾了高效的等值点查、范围扫描与稳定
+
+     耗时。
+
+
+
+
+ 2.3.2 最左前缀、回表与覆盖索引           ★★★ 核心必会
+
+
+
+1. 痛点直觉
+不同仓库的     Issue 编号会撞号，所以我们建了联合索引（Composite Index）：
+uq_issues_repo_number(repo, issue_number) 。把它想象成一本纸质电话簿：先按“姓氏
+（ repo ） ”排，同姓氏里再按 “名字（ issue_number ） ”从小到大排。找 “姓张名三 ”或 “所有姓张的人 ”
+
+                     “            ”
+极快；但如果不给姓氏、只找 所有名字叫三的人 ，名字在全书里无序散落，只能从头翻到尾                        ——这
+就是违背了最左前缀原则。
+
+
+2. 底层机制
+（ 1）最左前缀原则与优化器重排（必考纠偏）：对于联合索引 (a, b, c) ，查询条件只要包含最
+
+左侧连续前缀即可走索引。 SQL 里 WHERE 的书写顺序不影响最左前缀！例如 WHERE issue_number
+
+= 14506 AND repo = 'pydantic/pydantic' 绝对不会失效，因为查询优化器（Query Optimizer）
+会自动重排      AND 条件顺序来命中 (repo, issue_number) 。真正失效的是压根没写最左列 repo 。
+
+ 2
+（ ）回表vs 覆盖索引（绝不是跨表！）：新手最容易误以为“回表”是从一张表跳去另一张业务表。
+完全错误！回表发生在同一张表内部的两棵 B+Tree 之间：在 InnoDB 中，先查二级索引
+
+uq_issues_repo_number(repo, issue_number) 拿到主键 id ，若 SELECT 还包含二级索引里没有
+的 title 列，就必须拿着 id 回到同一张表的主键聚簇索引 B+Tree 捞整行 ——这就是回表。若
+
+SELECT 只要 id, repo, issue_number ，二级索引叶子已全部覆盖，直接返回零回表，称为覆盖索
+引（ Covering Index）。 PostgreSQL 中则是拿 ctid 回同一张表的堆表页取行；若全在索引里且可
+
+见性映射表（ Visibility Map）确认无需回堆表检查事务可见性，则走极快的 Index Only Scan 。
+
+
+
+
+W02–W03 核心精讲：数据库底层原理、高频手写 SQL 与混合检索地基                          Page 3 of 19
+             图   1：B+Tree 矮胖三层结构与同一张 issues 表内的回表 vs 覆盖索引查询路径
+
+ 3 4 大高频索引失效场景（面试必背）：
+（ ）
+
+
+1. 违背最左前缀原则：联合索引 (repo, issue_number) 跳过 repo 只查 issue_number ；或最左
+  列用了范围查询（如          repo > 'a' ）导致右侧列局部无序。
+2. 索引列左侧做算术计算或套函数：如 WHERE issue_number - 1 = 14505 或 WHERE LOWER(repo)
+   = '...' 。B+Tree 里存的是原值而非计算后的值， issue_number - 1 = 14505 失效是因为对索
+  引列做了计算，不是引号问题。正确做法是把计算移到等号右侧： WHERE                            issue_number = 14505
+  + 1。
+3. LIKE 前导通配符： LIKE '%ValidationError%' 无法定位首字母，B+Tree 彻底失效； LIKE
+  'Validation%' 前缀固定，可以走索引。
+4. 隐式类型转换：如字符串列 repo 漏加引号写成 WHERE repo = 12345 。MySQL 会把字符串列
+   隐式转成浮点数，等价于对索引列套函数导致失效； PostgreSQL 是强类型，直接抛类型不匹配
+
+   错误更早暴露 Bug。
+
+
+
+ -- [正确] 命中联合索引（优化器自动重排 AND），且只查索引内字段触发覆盖索引
+ SELECT id, repo, issue_number
+ FROM issues
+ WHERE issue_number = 14506 AND repo = 'pydantic/pydantic';
+
+ -- [错误] 对索引列做计算导致索引失效；应改为 issue_number = 14505 + 1
+ SELECT id, title FROM issues WHERE repo = 'pydantic/pydantic' AND issue_number - 1
+ = 14505;
+
+
+
+
+W02–W03 核心精讲：数据库底层原理、高频手写 SQL 与混合检索地基                                        Page 4 of 19
+常见误区与代价：处处写          SELECT * 会拉出大字段 body ，彻底断送覆盖索引机会，强迫每次回表
+并浪费网络与内存。
+
+
+ 面试标准    2句
+  1. 联合索引遵循最左前缀原则，查询条件顺序写反不会失效（优化器会自动重排 AND ），但跳
+     过最左列、对索引列做计算或套函数、前导通配符               LIKE '%x' 以及隐式类型转换都会导致
+     索引失效。
+
+  2. 回表是指在同一张表内部，先查二级索引 B+Tree 拿到主键 id （PG 中是堆表指针
+     ctid ），再回到主键聚簇索引（或堆表）取整行；如果所需列全在二级索引中就能直接返
+     回，则称为覆盖索引，可免去回表开销。
+
+
+
+
+ 2.3.3 事务 ACID 与四种隔离级别           ★★★ 核心必会
+
+
+
+1. 痛点直觉
+IssueLens 同步新 Issue 时要同时写 issues 和 issue_signals 两张表。如果写完第一张表突然断
+电，就会留下半残废数据。事务（ Transaction）把多步操作打包成一个不可拆散的工作包，并解决
+
+并发读写打架问题。
+
+
+2. 底层机制
+特性               大白话定义                            底层保障（   InnoDB / PG）
+A · 原子性          动作全有或全无：包里      5 条 SQL 要么全成，只   InnoDB 靠 Undo Log（回滚日
+（ Atomicity）     要   1 条失败前面 4 条全部撤销回滚。           志）； PG 靠多版本元组标记中止
+                                                  （ Abort）。
+
+
+C · 一致性          守住业务规矩：事务前后数据库必须从一个合法            A、I、D 技术手段 + 数据库约束 +
+（ Consistency）   状态变到另一个合法状态（如总额守恒、唯一约            业务代码共同服务于 C。
+                 束不破）。
+
+
+I · 隔离性          并发互不干扰：多个事务同时读写，不能把对方            锁机制（   Lock）+ MVCC（多版本并
+（ Isolation）     中间半成品读乱或写覆盖。                     发控制）。
+
+
+D · 持久性          提交必不丢：一旦返回      COMMIT ，哪怕立刻断    WAL（预写日志）：InnoDB 靠
+（ Durability）    电，重启后数据依然在库里。                    Redo Log，PG 靠 WAL 日志先顺序
+                                                  落盘。
+
+
+
+
+核心区分  A vs C：如果转账代码只写了“A 扣 100”忘了“B 加 100”并顺利提交，数据库完美保证了原
+子性（ A），但彻底破坏了一致性（ C）。
+
+
+三大并发异常：① 脏读（读到别人未提交的修改）；② 不可重复读（同一事务内两次读同一行，值
+
+变了）；③ 幻读（同一事务内两次按条件查，满足条件的行数变了）。
+
+
+
+
+W02–W03 核心精讲：数据库底层原理、高频手写 SQL 与混合检索地基                                    Page 5 of 19
+                       不可重复读
+隔离级别（从松到
+                  脏读   （同行值       幻读（范围行数变）          数据库默认与说明
+严）
+                       变）
+
+
+1. 读未提交（RU）       可能   可能发生       可能发生               数据最不安全，生产几乎不用。
+                  发生
+
+
+2. 读已提交（RC）       避免   可能发生       可能发生               PostgreSQL 默认隔离级别（每条 SQL 生
+                                                     成新快照，防脏读，但会出现不可重复读
+
+                                                     和幻读）。
+
+
+3. 可重复读（RR）       避免   避免         标准允许；     InnoDB   MySQL InnoDB 默认隔离级别（首次普通
+                                  靠   MVCC + 间隙锁极    SELECT 拍快照，后续复用）。
+                                  大缓解
+
+
+4. 串行化            避免   避免         避免                 强制等效排队执行，最安全但并发吞吐最
+（ Serializable）                                      低。
+
+
+
+
+ -- 查看当前 PostgreSQL 会话隔离级别（默认输出：read committed）
+ SHOW transaction_isolation;
+
+ -- 事务包裹双表写入，任意一步失败则整批回滚
+ BEGIN;
+     INSERT INTO issues (repo, issue_number, title, state)
+     VALUES ('pydantic/pydantic', 99999, 'Demo issue', 'open');
+     INSERT INTO issue_signals (issue_id, pydantic_version, exception_type)
+     VALUES (currval(pg_get_serial_sequence('issues', 'id')), '2.10.0',
+ 'ValidationError');
+ COMMIT;
+
+
+常见误区：牢记  MySQL InnoDB 默认 RR，PostgreSQL 默认 RC；切忌口误把 RC 说成“会发生可
+重复读 ”——少说一个 “不 ”字意思完全相反，是会发生不可重复读！
+
+
+ 面试标准    2句
+  1. 事务 ACID 中，原子性保证动作全有或全无、隔离性防并发干扰、持久性靠 WAL/Redo Log
+     保提交不丢，三者与业务约束共同守住一致性这一最终目标。
+
+  2. 并发异常分脏读（未提交）、不可重复读（同行值变）和幻读（行数变）；PostgreSQL 默认
+     RC 隔离级别只防脏读，而 MySQL InnoDB 默认 RR 级别，通过 MVCC 快照读配合间隙锁
+     同时防住了脏读、不可重复读及绝大多数幻读场景。
+
+
+
+
+W02–W03 核心精讲：数据库底层原理、高频手写 SQL 与混合检索地基                                         Page 6 of 19
+ 2.3.4 EXPLAIN ANALYZE 实测分析           ★★ 重要进阶
+
+
+
+1. 痛点直觉与关键字段
+EXPLAIN 只看优化器预估计划， EXPLAIN ANALYZE 会真正执行 SQL 并返回真实耗时与扫描行数。
+核心盯紧 4 个指标： Seq Scan （全表扫描）、 Index Scan （索引扫描）、 cost （估算相对开销，
+
+越小越省力）以及 Rows Removed by Filter （白白扫出来又被扔掉的废行数量，越大浪费越惨
+
+重）。
+
+
+2. 本地 5,856 行 issues 表真实实测对比
+ 测试
+ 场景
+       查询条件
+                                       执行方
+                                       式
+                                                估算代价   (cost)   真实耗
+                                                                时
+                                                                         底层真相
+
+
+
+ 命中     WHERE                           Index   cost=8.30        0.408   遵循最左前缀，
+ 联合    repo='pydantic/pydantic' AND    Scan                     ms       B+Tree 瞬间定位 1
+ 索引    issue_number=14506                                                行。
+
+
+ 跳过     WHERE issue_number=14506 （漏    扫描整      cost=288.21      1.994   违背最左前缀，硬
+ 最左     repo ）                         棵索引                      ms       扫整棵索引树，代
+
+ 列                                     树                                 价涨   34.7 倍。
+ 前导     WHERE title LIKE                Seq     cost=1974.20     6.802   索引彻底失效，全
+ %     '%ValidationError%'             Scan                     ms       表扫   5,856 行，
+ 模糊                                                                       Rows Removed
+ 查                                                                       by Filter:
+                                                                         5777 。
+
+
+危险警告：生产环境绝不能直接对             UPDATE / DELETE 跑 EXPLAIN ANALYZE ，因为它会真改真删！必
+须包在 BEGIN; EXPLAIN ANALYZE ...; ROLLBACK; 里。
+
+
+  面试标准    2句
+  1. 排查慢 SQL 时我会用 EXPLAIN ANALYZE 对比估算 cost 、扫描方式（ Seq Scan vs Index
+      Scan ）和 Rows Removed by Filter ，定位是否因索引失效扫了大量无效行。
+  2. 在我的 5,856 行 issues 表实测中，命中 (repo, issue_number) 走 Index Scan 仅需
+      0.408 ms （ cost=8.30 ），跳过最左列涨到 1.994 ms ，而 LIKE '%ValidationError%'
+      退化为 Seq Scan ，耗时 6.802 ms 且过滤丢弃了 5777 行。
+
+
+
+
+ 2.3.5 手写高频 SQL 实战           ★★★ 核心必会
+
+
+
+1. 底层铁律：先背死 SQL 逻辑执行顺序
+书写顺序是    SELECT ... FROM ... WHERE ... GROUP BY ... HAVING ... ORDER BY ... LIMIT ，
+但数据库引擎真正的逻辑执行顺序是： 1. FROM/JOIN → 2. WHERE （分组前筛单行，严禁聚合函
+
+数） → 3. GROUP BY （分组压扁） → 4. HAVING （分组后筛小组，专放 COUNT/SUM ） → 5.
+
+SELECT （含窗口函数计算 rn ） → 6. ORDER BY → 7. LIMIT 。
+
+
+
+W02–W03 核心精讲：数据库底层原理、高频手写 SQL 与混合检索地基                                            Page 7 of 19
+        图   2：SQL 逻辑执行顺序 7 步流水线、常见报错雷区与 WITH CTE 取每组 Top-N 正确写法
+
+2. 四大面试必考手写 SQL 模板
+模板一：最简 3 行 GROUP BY 与 SELECT * 禁令
+
+GROUP BY state 会把每组几千行压扁成 1 行汇总，因此绝不能配 SELECT * ， SELECT 里只能放分
+组列和聚合函数：
+
+
+
+ SELECT state, COUNT(*) AS issue_cnt
+ FROM issues
+ GROUP BY state;
+
+模板二： WHERE （分组前筛单行）         vs HAVING （分组后筛小组）
+ SELECT state, COUNT(*) AS hot_cnt
+ FROM issues
+ WHERE comments_count >= 5      -- 分组前筛单行（严禁在此写 COUNT(*)）
+ GROUP BY state
+ HAVING COUNT(*) > 100;         -- 分组后筛小组
+
+模板三： INNER    JOIN vs LEFT JOIN （查未分诊工单）
+INNER JOIN 取交集； LEFT JOIN 保留左表全部行，右表没配对上的列填 NULL 。查目前还没有分
+诊任务（ triage_jobs ）的 Issue（注意空值必须用 IS NULL ，绝不能写 = NULL ）：
+
+
+
+
+W02–W03 核心精讲：数据库底层原理、高频手写 SQL 与混合检索地基                             Page 8 of 19
+ SELECT i.id, i.issue_number, i.title
+ FROM issues AS i
+ LEFT JOIN triage_jobs AS tj ON tj.issue_id = i.id
+ WHERE tj.id IS NULL;
+
+模板四：窗口函数        ROW_NUMBER() + WITH CTE 取每组 Top-N
+WITH CTE（公共表表达式）相当于只在本条 SQL 生效的临时中转表；窗口函数不压扁行数，而是
+按 PARTITION BY 分组、按 ORDER BY 给每行发排名 1, 2, 3... 。因 WHERE 跑在窗口函数之前，
+
+必须用 WITH 包一层再在外层写 WHERE rn <= N 。
+
+
+
+ -- 示例 1：按 state 分组，取每个状态下最新创建的 2 条 Issue
+ WITH ranked_issues AS (
+     SELECT id, issue_number, state, title, created_at,
+            ROW_NUMBER() OVER (PARTITION BY state ORDER BY created_at DESC, id
+ DESC) AS rn
+     FROM issues
+ )
+ SELECT id, issue_number, state, title, created_at
+ FROM ranked_issues
+ WHERE rn <= 2
+ ORDER BY state, rn;
+
+ -- 示例 2：关联 issues 与 issue_signals，按 pydantic_version 取 comments_count 最高 3
+ 条
+
+ WITH ranked_by_ver AS (
+     SELECT s.pydantic_version, i.issue_number, i.title, i.comments_count,
+            ROW_NUMBER() OVER (PARTITION BY s.pydantic_version ORDER BY
+ i.comments_count DESC, i.id DESC) AS rn
+     FROM issues AS i
+     INNER JOIN issue_signals AS s ON s.issue_id = i.id
+     WHERE s.pydantic_version IS NOT NULL
+ )
+ SELECT pydantic_version, issue_number, title, comments_count
+ FROM ranked_by_ver
+ WHERE rn <= 3
+ ORDER BY pydantic_version, rn;
+
+
+ 面试标准   2句
+  1. SQL 逻辑执行顺序决定了 WHERE 在分组前过滤单行（不能写聚合函数）， HAVING 在
+     GROUP BY 后过滤小组，而查“A 表存在但 B 表缺失”的标准写法是 LEFT JOIN ... WHERE 右
+     表主键   IS NULL 。
+  2. 面对“每组取 Top-N”场景，标准解法是用 WITH CTE 搭配窗口函数 ROW_NUMBER() OVER
+     (PARTITION BY 分组列 ORDER BY 排序列 DESC) 编号，再在外层用 WHERE rn <= N 截断。
+
+
+
+
+W02–W03 核心精讲：数据库底层原理、高频手写 SQL 与混合检索地基                                        Page 9 of 19
+第一篇· 深度自测与盲审找茬（答案见文末第四篇）
+深度问答题 1：某同学说： “联合索引 (repo, issue_number) 查 SELECT repo, issue_number,
+
+title FROM issues WHERE issue_number = 14506 AND repo = 'pydantic/pydantic' ，因为
+ issue_number 写在了前面，索引会失效；就算不失效，因为用了联合索引也不用回表。”请指出其
+中 2 处致命错误并解释原因。
+深度问答题 2：在 PostgreSQL 默认隔离级别（ RC ）下，事务 A 先读 id=10 的 state 为
+
+'open' ；事务 B 将其改为 'closed' 并提交；事务 A 未提交再次查询同一行。① 第二次读到什
+么？属于哪种并发异常？② 换成 MySQL InnoDB 默认级别结果有何不同？为什么？
+
+盲审找茬题 1：下面 SQL 试图查 “每个 state 下 comments_count >= 10 的最新 3 条 Issue，且只
+
+保留组内总数超 50 条的 state ”，找出其中 3 个致命 Bug：
+
+
+    SELECT *, ROW_NUMBER() OVER (PARTITION BY state ORDER BY created_at DESC) AS rn
+    FROM issues
+    WHERE comments_count >= 10 AND COUNT(*) > 50 AND rn <= 3
+    GROUP BY state;
+
+温和提示：对照       SQL 执行顺序——① GROUP BY 能否配 SELECT * ？② WHERE 能否放聚合函数？③ 同一层
+WHERE 能否直接过滤 rn ？
+
+
+第二篇：倒排索引、全文检索与向量语义地基
+
+
+ 3.1.1 倒排索引原理            ★★★ 核心必会
+
+
+痛点直觉：传统       LIKE '%ValidationError%' 是正排扫表（文档 ID → 全文内容），必须逐行扫完
+所有正文。倒排索引（ Inverted Index）像教材末尾的主题索引页，反过来建立 Term （词元） →
+
+Posting List （有序文档 ID 清单）的映射。
+
+
+    [倒排索引：Term Dictionary（词典） ---> Posting List（有序文档 ID 清单）]
+    "timeout"         ---> [1, 2]
+    "validationerror" ---> [1, 3]
+
+
+底层机制：当用户搜索       timeout AND ValidationError 时，引擎先在有序词典里 O(log V) 找到两
+份有序 ID 列表 [1, 2] 和 [1, 3] ，再用双指针归并求交集（ O(n + m)）瞬间得出 [1] ，跳过绝大
+
+多数无关文档。代价是空间换时间，写入时需同步更新多个词元的倒排清单。
+
+
+    面试标准   2句
+
+
+
+
+W02–W03 核心精讲：数据库底层原理、高频手写 SQL 与混合检索地基                                          Page 10 of 19
+  1. 传统 LIKE '%xxx%' 属于正排扫表，必须逐行扫描全文；倒排索引通过建立“词元（Term）
+     → 有序文档 ID 列表（Posting List）”的反向映射，像书末主题索引一样跳过绝大多数无关文
+     档。
+
+  2. 多词检索时，引擎先在词典中快速定位各词元的有序倒排链表，再通过双指针归并求交集或
+     并集，将检索耗时从全表线性扫描降到毫秒级。
+
+
+
+
+ 3.1.2 PostgreSQL 全文检索（ FTS + GIN ）            ★★★ 核心必会
+
+
+底层机制：
+
+
+  to_tsvector('english', ...) ：统一变小写、去掉停用词（如 the/on ）、做词干还原
+  （ Stemming） ——例如 validates / validation 均还原为词根 'valid' ，并记录词位置与权
+
+  重。
+
+  plainto_tsquery vs to_tsquery ： to_tsquery('english', 'timeout error') 遇到空格会直
+  接报错； plainto_tsquery 最安全，自动拆词并默认用 & （逻辑 AND）连接，不因特殊字符报
+
+  错。
+
+  核心架构分工（必背！）：每条            Issue 各自有 1 份 search_vector 列（存词根、位置与 A/B 权
+  重，供 ts_rank 算分 ——负责 “准 ”）；整张表共用 1 个 GIN （广义倒排索引）
+
+  ix_issues_search_vector （存词根 → 行号清单，毫秒级筛候选——负责“快”）。
+  权重与自动维护：用         setweight(..., 'A') 给标题打最高权重， 'B' 给正文打次高权重，并通
+  过 GENERATED ALWAYS AS (...) STORED 存储生成列让 PG 自动维护落盘。
+
+
+
+ ALTER TABLE issues ADD COLUMN search_vector tsvector GENERATED ALWAYS AS (
+     setweight(to_tsvector('english', coalesce(title, '')), 'A') ||
+     setweight(to_tsvector('english', coalesce(body, '')), 'B')
+ ) STORED;
+
+ CREATE INDEX ix_issues_search_vector ON issues USING GIN (search_vector);
+
+ SELECT id, issue_number, title, ts_rank(search_vector, query) AS rank_score
+ FROM issues, plainto_tsquery('english', 'validation error timeout') AS query
+ WHERE search_vector @@ query
+ ORDER BY rank_score DESC LIMIT 10;
+
+
+本地  5,856 行实测成绩单：加装 search_vector + ix_issues_search_vector （ fts_gin 占 6.5
+MB ）后，查询延迟从 149.504 ms → 1.978 ms （提速 75.6 倍）！
+
+代价与   2 个抓瞎场景：① 写放大代价：每次增改 Issue 都要重算该行 search_vector 并更新 GIN
+里几十上百条倒排项；② 抓瞎场景一：半截报错类名（如库里是                          SchemaGenerationError ，搜
+SchemaGeneration 直接返回 0 条）与版本号子串；③ 抓瞎场景二：同义语义表达（字面零重叠即
+无法命中）。
+
+
+
+
+W02–W03 核心精讲：数据库底层原理、高频手写 SQL 与混合检索地基                                         Page 11 of 19
+ 面试标准   2句
+  1. 在 PostgreSQL 全文检索中，每行独立的 search_vector 存储生成列记录词干、位置和标题
+     A/正文 B 权重，负责给 ts_rank 算准分；整张表共用的 GIN 索引维护词根到行号的倒排清
+     单，负责毫秒级筛出候选行 ——在我的 5,856 行本地库实测中将耗时从 149.504 ms 压到了
+
+     1.978 ms （提速 75.6 倍）。
+  2. 但它的代价是写入时需重算 search_vector 并更新多条 GIN 倒排项带来写放大，且对半截
+     报错类名 /版本号等子串匹配以及同义语义改写会抓瞎，因此需要搭配 pg_trgm 和向量检索
+
+     补齐短板。
+
+
+
+
+ 3.1.3 pg_trgm 三元组扩展      ★★ 重要进阶
+
+
+底层机制： pg_trgm 不依赖自然语言词典，而是将单词首补               2 空格、尾补 1 空格后，按连续 3 个字
+符切分成三元组碎片存入        GIN 索引（使用 gin_trgm_ops ）：
+
+ SELECT show_trgm('Schema');
+ -- 真实输出：{" s"," sc",che,ema,hem,"ma ",sch}
+
+
+本地  5,856 行实测数据：搜半截类名 SchemaGeneration 从 FTS GIN 的 0 条 → 60 条全召回 ；
+ILIKE '%ValidationError%' 从 6.80 ms → 0.60 ms （提速 11.3 倍）！
+
+必讲死穴与代价：①      2 字符内部子串失效： LIKE '%v2%' 只有 2 个字符，切不出任何 3 字符三元
+组，直接退回     Seq Scan （ 4.609 ms ）；② 空间膨胀与写放大：正文三元组索引 body_trgm 占用
+8.9 MB （比 fts_gin 的 6.5 MB 还大），且长正文写入时切出大量三元组更新 GIN，写放大明
+显。
+
+
+
+
+W02–W03 核心精讲：数据库底层原理、高频手写 SQL 与混合检索地基                         Page 12 of 19
+            图   3：PostgreSQL 全文检索（FTS + GIN）与 pg_trgm 三元组协同架构及本地实测对比
+
+ 面试标准     2句
+  1. pg_trgm 不依赖自然语言词典，而是把文本按连续 3 字符切分为三元组并建立 GIN 索引，
+     让 ILIKE '%xxx%' 也能走索引；本地实测把 SchemaGeneration 从 FTS 的 0 条 救回 60
+
+     条全召回 ， ILIKE '%ValidationError%' 从 6.80 ms 加速到 0.60 ms （提速 11.3 倍）。
+
+  2. 但它对长度不足 3 字符的内部子串（如 LIKE '%v2%' ）无法提取三元组，会直接退回 Seq
+    Scan （ 4.609 ms ），且索引体积膨胀明显（ body_trgm 占 8.9 MB ，比 fts_gin 的 6.5
+    MB 还大）并带来较高写放大。
+
+
+
+ 3.1.4 BM25 相关性打分直觉                       ★★ 重要进阶
+
+
+底层机制：现代搜索引擎（                  Elasticsearch 等）经典的关键词排序算法 BM25（Best Matching 25）
+用三大支柱精准排序：
+
+
+ Score(D, Q) = ∑q Q IDF(q) · [ f(q, D) · (k1 + 1) ] / [ f(q, D) + k1 · (1 − b + b · |D| / avgdl) ]
+                    ∈
+
+ 其中   IDF(q) ≈ log( (N − n(q) + 0.5) / (n(q) + 0.5) + 1 )
+  全库   IDF（逆文档频率）：全库包含该词的文档越少，区分度越高、权重越大（如
+   ValidationError 远重于满大街的 pydantic ）。PG 原生 ts_rank 不看全库分布，没有全库
+  IDF。
+  TF 词频饱和度（k1 ≈ 1.2~2.0）：防止单篇文档刷屏重复同一个词导致分数无限暴涨，分式上限
+  被压在 k1 + 1。
+
+  长度归一化（ b ≈ 0.75）： |D| / avgdl 在分母上，不偏心超长水帖、不亏待精准短帖。
+
+
+
+W02–W03 核心精讲：数据库底层原理、高频手写 SQL 与混合检索地基                                                                Page 13 of 19
+本质死穴    ——词汇鸿沟（Lexical Gap）：只要查询词和文档字面零重叠（f(q, D) = 0），BM25 直接
+给   0 分。
+工程演进路线：①    5,856 条小规模先用 PG 原生 FTS（省掉 ES 运维成本与双写同步坑）；② 后续
+用三件套兜底 ——混合检索（同时跑关键词保精确报错名 + 向量补同义语义）、 RRF 倒数排名融合
+
+（不比原始分数，只按两路各自排名 1 / (k + rank) 相加合并）、精排 Rerank（用更聪明的交叉编码
+
+模型对粗排 Top-N 逐条精读二次打分）；③ 十万 /百万级再拆独立 Elasticsearch / OpenSearch。
+
+
+    面试标准   2句
+    1. BM25 通过全库 IDF（罕见词权重高）、TF 词频饱和度（防单篇刷屏无限涨分）和文档长度
+       归一化（不偏心长文、不亏待短帖）三大维度，弥补了 PG 原生 ts_rank 不看全库分布的
+
+       短板，但仍受限于字面零重叠即得 0 分的 “词汇鸿沟 ”。
+
+    2. 工程选型上，5,856 条小规模先用 PG 原生 FTS 省去 ES 的运维与双写成本，靠混合检索 +
+       RRF 融合 + 精排把排序精度兜住，待数据涨到十万或百万级后再拆分 Elasticsearch /
+       OpenSearch。
+
+
+ 3.2.1 文本 Embedding 原理与距离度量                                 ★★★ 核心必会
+
+
+语义向量坐标直觉：文本                    Embedding 模型像一台“语义 GPS”，把任意文本映射到固定维度（如
+1024 维）的浮点数坐标数组，意思越近的话在语义空间里夹角越小。
+
+度量方式       几何直觉与公式                              取值与含义           核心特性
+
+
+余弦相似       只看两根箭头夹角：                   cos(θ)   1 最像 / 0 无关 /   不受向量模长干扰，文本检索默认首选。
+
+度          = (a · b) / (||a|| ||b||)            -1 相反
+点积（内       既看夹角又看长度：                   a·b=     (-∞, +∞)，越大越    向量   L2 归一化为长度 1 时，与余弦相似度完全
+积）         ∑ ai bi                              像               等价且省去求模开销、计算更快。
+
+
+L2 欧氏      两箭头尖端直线距离：                    √(∑    [0, +∞)，越小越像    归一化后满足   ||a − b||22 = 2 − 2cos(θ)，排序与
+距离         (ai − bi)2)                          （ 0 重合）
+                                                                余弦一致。
+
+
+
+
+纯向量检索的   2 个致命坑：① 对精确报错类名、函数名、版本号极不敏感，容易“语义糊成一片”；
+② 受限于模型 Token 长度上限（长 Traceback 堆栈尾部会被截断），且每次写入与查询都要烧
+
+Token 费用和调用延迟。
+简要预告 3.2.2 pgvector ：在 PostgreSQL 中建 embedding vector(N) 列时，维度 N 必须与模
+型严格一致；运算符 <=> 计算的是余弦距离（ 1 − cos(θ)）： 0 最像、 1 无关、 2 相反，因此查
+
+询排序必须用 ORDER BY embedding <=> :query_vec ASC （升序）！
+
+
+
+
+W02–W03 核心精讲：数据库底层原理、高频手写 SQL 与混合检索地基                                                        Page 14 of 19
+ SELECT id, issue_number, title,
+        embedding <=> :query_vec AS cosine_dist,
+        1 - (embedding <=> :query_vec) AS cosine_sim
+ FROM issues
+ WHERE embedding IS NOT NULL AND state = 'open'
+ ORDER BY embedding <=> :query_vec ASC
+ LIMIT 5;
+
+
+
+
+    图   4：余弦相似度 vs pgvector 余弦距离（<=>）对照与混合检索（Hybrid + RRF + Rerank）演进链路
+
+ 面试标准    2句
+  1. 文本 Embedding 通过神经网络把文本映射到高维稠密向量空间，使同义不同字的表达在空间
+     中靠近；检索通常用余弦相似度只看方向，若向量已提前做 L2 归一化，点积在数学上与余
+
+     弦等价且计算更快（ pgvector 中用 <=> 余弦距离按 ASC 升序排，越接近 0 越像）。
+
+  2. 纯向量检索对精确报错类名和版本号不敏感、容易语义糊成一片，且受限于 Token 长度截断
+   与每次读写的调用成本和延迟，因此生产上必须与倒排全文检索组成混合检索互补。
+
+
+
+
+第二篇· 深度自测与盲审找茬（答案见文末第四篇）
+深度问答题 3：既然 GIN 索引里已经存了所有词根和行号，为什么不把 search_vector 列删掉省
+
+硬盘？或者反过来，既然每行都有              search_vector 列了，为什么不删掉 GIN 索引？请分别解释删
+掉任意一方的后果。
+
+
+
+
+W02–W03 核心精讲：数据库底层原理、高频手写 SQL 与混合检索地基                              Page 15 of 19
+深度问答题    4：上线后测试报了两个 Bug：① 搜 LIKE '%v2%' 走了 Seq Scan （ 4.609 ms ），
+pg_trgm 没生效；② 把 1024 维旧 Embedding 模型换成另一个同样 1024 维的新模型，只改了查询
+侧代码， SQL 没报错却推荐出一堆乱码级无关 Issue。请解释两个 Bug 的底层原因，并给出 Bug ②
+
+的无痛升级方案。
+
+盲审找茬题     2：下面两段混合排查 SQL 藏了 3 个致命错误，请全部揪出：
+ -- 片段 A
+ SELECT id, title, ts_rank(search_vector, query) AS score
+ FROM issues, to_tsquery('english', 'timeout error') AS query
+ WHERE search_vector @@ query ORDER BY score DESC LIMIT 5;
+
+ -- 片段 B
+ SELECT id, title, embedding <=> :query_vec AS dist
+ FROM issues ORDER BY embedding <=> :query_vec DESC LIMIT 5;
+
+温和提示：① 片段       A 把带空格的自然语言传给了哪个函数？② 片段 B 的 <=> 是相似度还是距离？若存在
+embedding IS NULL 的行， DESC 会把什么排第一？
+
+
+第三篇：我的真实踩坑避雷清单                      & 高频算法错题速查附录
+ 3.3.1 IssueLens 真实工程踩坑复盘表               ★★★ 核心必会
+
+
+
+编
+    踩坑现场                         底层真相                           正确解法与防线
+号
+
+
+坑   批量写入时某条记录超出                  PostgreSQL 绝不静默截断！超长           外部不可控文本优先用     PG
+1   VARCHAR(32) ，整批同步任务崩         直接抛   DataError 并回滚当前          TEXT ；入库前在 Pydantic
+    溃回滚。                         整批事务。                          层显式校验或受控清洗。
+
+
+坑   全新空库先跑了      alembic stamp    stamp head 只写                 空库建表必须跑      alembic
+2   head 提示成功， INSERT 时炸          alembic_version 记账表，不         upgrade head ； stamp
+     UndefinedTableError 。       跑任何建表    DDL，制造“假成功”。          仅用于已有表补接入
+
+                                                                Alembic。
+坑   Pydantic 校验器里比较时间，传错         Pydantic 只把 ValueError 打包      入口统一转      UTC aware
+3   格式后 FastAPI 没返 422 而是直       成 ValidationError （ FastAPI    datetime ；校验器业务报错
+    接崩成   500 。                   422 ）； naive/aware            统一 raise
+                                 datetime 混比抛出的                 ValueError(...) 。
+                                  TypeError 会穿透防线变
+                                  500 。
+
+坑   面试模拟口误：       “PG 默认 RC 会发          “ ”
+                                 少说一个 不 字意思完全相反！                             “ ”
+                                                                背诵时刻意重读 不 字，区分
+
+4   生可重复读 。 ”                     RC 防脏读，但会发生不可重复读              级别名称（      RR）与并发异常
+                                 和幻读。                           （不可重复读）。
+
+
+
+
+W02–W03 核心精讲：数据库底层原理、高频手写 SQL 与混合检索地基                                           Page 16 of 19
+ 3.3.2 本周算法核心坑速查表（Hot 100 防错卡）                        ★★★ 核心必会
+
+
+
+ 题号与题
+ 名
+          核心套路         1 行保命口诀（千万别踩的坑）                       关键代码片
+
+
+
+ LC 560   前缀和     +哈   ① 哈希表初始必须塞       {0: 1} 救从下标 0 开始      cnt = {0: 1}
+ 和为 K     希表           的段；② 先查     pre - k 再存 pre 防 k = 0     ans += cnt.get(pre - k,
+ 的子数组                  误算空子数组。                               0)
+                                                              cnt[pre] = cnt.get(pre,
+                                                             0) + 1
+
+ LC 238   左右两趟滚         res[i] = left 必须写在 left *=           res[i] = left
+ 除自身以     雪球           nums[i] 前面（右趟同理），否则会把当前元素             left *= nums[i]
+ 外数组的                  自己乘进去。
+
+ 乘积
+
+
+ LC 3     变长滑窗     +   更新左边界必须写      max(last_pos[ch] + 1,    left = max(last_pos[ch]
+ 无重复最     哈希表          left) ，防 "abba" 遇到第二个 a 时 left        + 1, left)
+ 长子串                   倒退。
+
+
+ LC 438   定长滑窗     +   ord() 用圆括号；三拍固定：先右进 → 再左出              win[ord(s[r]) - 97] +=
+ 找所有字     26 数组        → 最后判相等，严禁用 elif 互斥左出与判相              1
+ 母异位词                  等。                                     if r - l + 1 > len(p):
+                                                             ...
+                                                              if win == need:
+                                                             res.append(l)
+
+ LC 206   双指针迭代        必须写   while head: ；写 while             while head:
+ 反转链表                  head.next: 会漏反转新头节点，且空链表直接               nxt = head.next;
+                       报错。                                   head.next = prev
+
+ LC 141   快慢指针         while fast and fast.next: 顺序绝对不能       while fast and
+ 环形链表                  反，靠短路求值防 NoneType 报错。                 fast.next:
+                                                                slow = slow.next;
+                                                             fast = fast.next.next
+
+ LC 21    虚拟头节点        开头立    dummy = ListNode(0) ；循环结束直      curr.next = list1 or
+ 合并有序     dummy        接   curr.next = list1 or list2 接上剩余   list2
+ 链表                    半截。                                    return dummy.next
+
+ LC 160   双指针互换        允许停在    None 1 步再跳对方头节点，切忌跳过           pA = pA.next if pA else
+ 相交链表     跑道           None ，否则不相交链表会死循环。                    headB
+                                                              pB = pB.next if pB else
+                                                             headA
+
+
+
+第三篇· 深度自测与盲审找茬（答案见文末第四篇）
+深度问答题 5： FastAPI + Pydantic v2 校验器里比较 created_at >
+
+datetime.now(timezone.utc) ，外部传入不带时区的 "2026-12-25T10:00:00" 后接口直接返回
+ 500 而非 422 。请讲清完整崩盘链路及修复方式。
+
+
+
+W02–W03 核心精讲：数据库底层原理、高频手写 SQL 与混合检索地基                                          Page 17 of 19
+深度问答题    6：LC 560 中如果把“先查 pre - k ，再存 pre ”写反，请构造一个能直接把它打爆的反
+例并说明成因。
+
+盲审找茬题    3：找出下面 LC 160 与 LC 141 代码中各自埋藏的 1 个必炸雷：
+ def getIntersectionNode(headA, headB):
+     if not headA or not headB: return None
+     pA, pB = headA, headB
+     while pA is not pB:
+         pA = pA.next if pA.next else headB
+         pB = pB.next if pB.next else headA
+     return pA
+
+ def hasCycle(head):
+     slow = fast = head
+     while fast.next and fast:
+         slow, fast = slow.next, fast.next.next
+         if slow is fast: return True
+     return False
+
+温和提示：① 函数    1 遇到长 2 和长 3 且不相交的链表会怎样？② 函数 2 传入 head = None 第一瞬间会发生什
+么？
+
+
+
+
+第四篇：参考答案附录
+
+
+第一篇参考答案
+
+深度问答题   1 解析：① “顺序写反索引失效”错误： AND 等值条件且包含最左列 repo ，查询优化器
+会自动重排顺序完美命中联合索引；② “不用回表 ”错误： SELECT 要了 title ，联合索引叶子不含
+
+title ，必须拿主键 id （或 PG ctid ）回到同一张表的主键树（或堆表）捞取，一定会回表。
+
+深度问答题     2 解析：① PostgreSQL 默认 RC 下第二次读到 'closed' ，属于不可重复读（同行值
+变了）；② MySQL InnoDB 默认 RR 下第二次仍读到 'open' ，因为事务内首次快照读生成
+
+ReadView 后全程复用，屏蔽了中途已提交修改。
+盲审找茬题    1 解析：3 处 Bug：① SELECT * 不能直接配 GROUP BY state （且取 Top-3 不应压扁
+原行）；②    WHERE 里禁止写聚合函数 COUNT(*) > 50 ；③ WHERE 先于窗口函数执行，同层不能写
+rn <= 3 。修正：
+
+
+
+
+W02–W03 核心精讲：数据库底层原理、高频手写 SQL 与混合检索地基                         Page 18 of 19
+ WITH ranked AS (
+     SELECT id, issue_number, state, title, comments_count, created_at,
+            ROW_NUMBER() OVER (PARTITION BY state ORDER BY created_at DESC, id
+ DESC) AS rn,
+            COUNT(*) OVER (PARTITION BY state) AS state_cnt
+     FROM issues WHERE comments_count >= 10
+ )
+ SELECT id, issue_number, state, title, comments_count, created_at
+ FROM ranked WHERE state_cnt > 50 AND rn <= 3 ORDER BY state, rn;
+
+
+第二篇参考答案
+
+深度问答题     3 解析：删掉 search_vector 列会导致每次给候选行算 ts_rank 时必须现场重跑分词
+与加权， CPU 飙升（失去 “准 ”的高效支撑）；删掉 GIN 索引则失去全局倒排目录， WHERE
+
+search_vector @@ query 退化为全表 Seq Scan （失去“快”的支撑）。
+
+深度问答题    4 解析：① Bug A： '%v2%' 内部只有 2 个字符，无法切出任何 3 字符三元组，
+pg_trgm 失效退回 Seq Scan （ 4.609 ms ）；② Bug B： vector(1024) 只校验长度不校验语义坐
+标系，不同模型即便同维度空间也不对齐，算出的是无意义噪声。无痛升级方案：新增模型版本列
+
+或新向量列    embedding_v2 → 后台异步全量重算历史 Issue 写入新列 → 完成后一次性切换读写流量
+到新模型与新列      → 稳定后清理旧列。
+盲审找茬题     2 解析：3 处错误：① 片段 A 用 to_tsquery 接收带空格自然语言会直接语法报错，应
+改为 plainto_tsquery ；② 片段 B 的 <=> 是余弦距离（越小越像），写 DESC 会把最不相关的排
+
+第一，必须改为 ASC ；③ 片段 B 漏了 WHERE embedding IS NOT NULL ，在 PG 中 DESC 默认
+
+NULLS FIRST 会让空向量占满 Top-5。
+
+第三篇参考答案
+
+深度问答题     5 解析：不带时区的字符串被解析为 naive datetime ，与 UTC aware datetime 比较
+时 Python 抛出 TypeError ； Pydantic 校验器只捕获 ValueError / AssertionError 打包成 422 ，
+
+TypeError 直接穿透防线变成 FastAPI 500 。修复：校验器内检查 v.tzinfo is None ，要么显式
+raise ValueError(...) ，要么统一补齐为 UTC 时区。
+
+深度问答题    6 解析：反例： nums = [1, 2], k = 0 （正确答案 0 ）。若先存 pre 再查 pre -
+k ，走到 1 时先存 cnt[1] = 1 ，紧接着查 1 - 0 = 1 查到了刚存进去的自己（空子数组），错
+误输出 2 。
+
+
+盲审找茬题   3 解析：① 函数 1 写了 if pA.next 跳过了 None ，不相交链表会永远兜圈死循环，应
+改为 pA = pA.next if pA else headB （ pB 同理）；② 函数 2 while fast.next and fast: 顺
+
+序写反，传入空链表        None 直接炸 AttributeError ，应改为 while fast and fast.next: 。
+
+
+
+
+W02–W03 核心精讲：数据库底层原理、高频手写 SQL 与混合检索地基                                       Page 19 of 19
+

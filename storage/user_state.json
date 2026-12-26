@@ -1,0 +1,38 @@
+{
+  "nodeOverrides": {
+    "kp-3.2.2": {
+      "status": "todo"
+    },
+    "kp-3.3.2": {
+      "userNote": "",
+      "codeSnippet": "",
+      "status": "mastered"
+    }
+  },
+  "customNodes": [],
+  "hot100": {
+    "W01-1 两数之和": "blind_ac",
+    "W01-49 字母异位词分组": "blind_ac",
+    "W01-128 最长连续序列": "blind_ac",
+    "W01-283 移动零": "blind_ac",
+    "W01-11 盛最多水的容器": "blind_ac",
+    "W01-15 三数之和": "blind_ac",
+    "W01-560 和为 K 的子数组": "blind_ac",
+    "W01-189 轮转数组": "blind_ac",
+    "W01-238 除自身以外数组的乘积": "blind_ac",
+    "W02-3 无重复字符的最长子串": "reviewed",
+    "W02-438 字母异位词": "reviewed",
+    "W02-160 相交链表": "blind_ac",
+    "W02-206 反转链表": "blind_ac",
+    "W02-21 合并有序链表": "blind_ac",
+    "W02-141/142 环形链表 I/II": "reviewed",
+    "W03-20 有效括号": "none"
+  },
+  "resolvedBlindspots": [],
+  "studyStreak": 19,
+  "importedDocs": [],
+  "weakNodeIds": [],
+  "mockHistory": [],
+  "studyActivity": {},
+  "srsReviews": {}
+}

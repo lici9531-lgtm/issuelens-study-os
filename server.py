@@ -1,0 +1,1411 @@
+#!/usr/bin/env python3
+"""
+IssueLens 研习手账 — Local Backend Server (Milestone 1 Hardened)
+All Critic C1–C4 & M1–M4 fixes applied:
+- Thread-safe STATE_LOCK + unique temp-file atomic persistence
+- Strict POST /api/import validation (extension allowlist, 30MB cap, base64 data-URI strip,
+  30s subprocess timeouts, PIL image dimension & alpha-mask filtering, clean text pagination,
+  works seamlessly for both catalog nodes AND customNodes)
+- Live auto-discovery of Desktop root *.md AND new study *.pdf files in /home/peng/Downloads
+- Imported .md served as Markdown; imported .pdf gets rawPdfUrl download/preview
+- Proper 404 on missing /api/ or /assets/ files (never silent 200 index.html)
+- Accurate MVCC lab mapping (2.3.3 & 3.4.* only)
+"""
+
+from __future__ import annotations
+
+import base64
+import binascii
+import copy
+import hashlib
+import io
+import json
+import math
+import mimetypes
+import os
+import re
+import subprocess
+import tempfile
+import threading
+import time
+import urllib.parse
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from typing import Any
+
+from PIL import Image
+
+from knowledge_content import get_rich_note, pick_svg_diagram
+from knowledge_deep_v3 import ARCHITECTURE_LAYERS, ensure_v3_defaults_for_custom
+
+ROOT_DIR = Path(__file__).resolve().parent
+WEB_DIR = ROOT_DIR / "web"
+STORAGE_DIR = ROOT_DIR / "storage"
+STATE_FILE = STORAGE_DIR / "user_state.json"
+IMPORTED_DOCS_DIR = STORAGE_DIR / "imported_docs"
+IMPORTED_ASSETS_DIR = WEB_DIR / "assets" / "imported"
+STUDY_DIR = Path("/home/peng/Desktop/学习规划")
+DOWNLOADS_DIR = Path("/home/peng/Downloads")
+
+STORAGE_DIR.mkdir(parents=True, exist_ok=True)
+IMPORTED_DOCS_DIR.mkdir(parents=True, exist_ok=True)
+IMPORTED_ASSETS_DIR.mkdir(parents=True, exist_ok=True)
+
+STATE_LOCK = threading.RLock()
+ALLOWED_IMPORT_EXTS = {".pdf", ".md", ".markdown", ".txt"}
+MAX_IMPORT_BYTES = 30 * 1024 * 1024  # 30 MB
+MAX_PASTE_BYTES = 8 * 1024 * 1024  # 8 MB for clipboard screenshot paste
+
+# Pre-indexed 3 flagship Gemini Textbook PDFs in Downloads
+DOWNLOADS_TEXTBOOK_PDFS = [
+    {
+        "id": "pdf-w02-w03",
+        "filename": "W02-W03 核心精讲：数据库底层原理、高频手写 SQL 与混合检索地基.pdf",
+        "title": "W02–W03 核心精讲：数据库底层原理、高频手写 SQL 与混合检索地基（19 页详版）",
+        "badge": "Downloads PDF · 19页",
+        "extractText": STORAGE_DIR / "pdf_extract" / "pdf1" / "text.txt",
+        "figures": [
+            {"src": "./assets/pdf_figs/btree-backtable.png", "caption": "图 1：B+Tree 矮胖三层结构与同表回表 vs 覆盖索引"},
+            {"src": "./assets/pdf_figs/sql-exec-order.png", "caption": "图 2：SQL 逻辑执行顺序 7 步流水线与 Top-N 避坑"},
+            {"src": "./assets/pdf_figs/pg-fts-trgm-arch.png", "caption": "图 3：PostgreSQL 全文检索（FTS+GIN）与 pg_trgm 协同架构"},
+            {"src": "./assets/pdf_figs/embedding-hybrid-pipeline.png", "caption": "图 4：文本 Embedding 语义距离度量与混合检索演进链路"},
+        ],
+    },
+    {
+        "id": "pdf-bm25-pgvector",
+        "filename": "后端理论与八股学习笔记（BM25 验收与向量检索 pgvector · 教材级详版）.pdf",
+        "title": "BM25 验收与向量检索 pgvector · 教材级详版（8 页）",
+        "badge": "Downloads PDF · 8页",
+        "extractText": STORAGE_DIR / "pdf_extract" / "pdf2" / "text.txt",
+        "figures": [
+            {"src": "./assets/pdf_figs/bm25-vs-tsrank.png", "caption": "图 1：BM25 三大维度与 PG 原生 ts_rank 三大短板对比"},
+            {"src": "./assets/pdf_figs/vector-metrics-2d.png", "caption": "图 2：2D 手算示例 —— 未归一化点积翻车 vs 余弦/L2"},
+            {"src": "./assets/pdf_figs/pgvector-model-upgrade.png", "caption": "图 3：同维度换 Embedding 模型风险与 4 步无痛升级"},
+            {"src": "./assets/pdf_figs/exact-vs-hnsw.png", "caption": "图 4：5.8k Exact Scan (22.9 MiB) vs 100万 HNSW (3.81 GiB)"},
+        ],
+    },
+    {
+        "id": "pdf-db-inverted",
+        "filename": "后端理论与八股学习笔记（数据库底层与倒排索引 · 教材级详版）.pdf",
+        "title": "数据库底层原理与倒排索引 · 教材级详版（9 页）",
+        "badge": "Downloads PDF · 9页",
+        "extractText": STORAGE_DIR / "pdf_extract" / "pdf3" / "text.txt",
+        "figures": [
+            {"src": "./assets/pdf_figs/btree-3layer.png", "caption": "图 1：B+Tree 三层矮胖结构与叶子双向链表"},
+            {"src": "./assets/pdf_figs/inverted-index-merge.png", "caption": "图 2：倒排索引 Term → Posting List 与双指针归并求交集"},
+            {"src": "./assets/pdf_figs/fts-vs-trgm-flow.png", "caption": "图 3：PostgreSQL 全文检索 vs pg_trgm 流程对比"},
+            {"src": "./assets/pdf_figs/bm25-3-dims.png", "caption": "图 4：BM25 词频饱和度、全库 IDF 与文档长度归一化"},
+        ],
+    },
+]
+
+STUDY_PDF_KEYWORDS = (
+    "学习笔记", "核心精讲", "教材级详版", "八股", "后端", "Agent", "IssueLens",
+    "PostgreSQL", "Redis", "FastAPI", "pgvector", "BM25", "RAG", "MCP", "Docker",
+    "W01", "W02", "W03", "W04", "W05", "W06", "W07", "W08", "W09", "W10", "W11", "W12",
+)
+
+
+def load_user_state() -> dict[str, Any]:
+    default = {
+        "nodeOverrides": {},
+        "customNodes": [],
+        "importedDocs": [],
+        "hot100": {},
+        "resolvedBlindspots": [],
+        "weakNodeIds": [],
+        "mockHistory": [],
+        "studyActivity": {},
+        "srsReviews": {},
+    }
+    with STATE_LOCK:
+        if not STATE_FILE.exists():
+            return default
+        try:
+            data = json.loads(STATE_FILE.read_text(encoding="utf-8"))
+            if not isinstance(data, dict):
+                return default
+            for k, v in default.items():
+                if not isinstance(data.get(k), type(v)):
+                    data[k] = copy.deepcopy(v)
+            return data
+        except Exception:
+            return default
+
+
+def _bump_activity(state: dict[str, Any], amount: int = 1) -> None:
+    day = time.strftime("%Y-%m-%d")
+    act = state.setdefault("studyActivity", {})
+    prev = act.get(day, 0)
+    act[day] = (prev if isinstance(prev, int) else 0) + max(1, amount)
+
+
+def _schedule_srs(
+    state: dict[str, Any],
+    item_id: str,
+    interval_hours: int,
+    kind: str = "node",
+    streak: int = 0,
+) -> None:
+    now = int(time.time())
+    state.setdefault("srsReviews", {})[item_id] = {
+        "id": item_id,
+        "kind": kind,
+        "intervalHours": interval_hours,
+        "streak": streak,
+        "lastReviewedAt": now,
+        "nextDueAt": now + interval_hours * 3600,
+    }
+
+
+def collect_real_activity_heatmap(user_activity: dict[str, Any]) -> dict[str, int]:
+    """Merge genuine Desktop daily-note dates + Downloads PDF dates with live user actions (zero fabrication)."""
+    merged: dict[str, int] = {}
+    daily_root = STUDY_DIR / "每日学习笔记"
+    if daily_root.exists():
+        for md in daily_root.rglob("*.md"):
+            m = re.search(r"(20\d{2}-\d{2}-\d{2})", md.name)
+            if m:
+                day = m.group(1)
+                merged[day] = merged.get(day, 0) + 3
+            else:
+                day = time.strftime("%Y-%m-%d", time.localtime(md.stat().st_mtime))
+                merged[day] = merged.get(day, 0) + 1
+    if DOWNLOADS_DIR.exists():
+        for pdf in DOWNLOADS_TEXTBOOK_PDFS:
+            fp = DOWNLOADS_DIR / pdf["filename"]
+            if fp.exists():
+                day = time.strftime("%Y-%m-%d", time.localtime(fp.stat().st_mtime))
+                merged[day] = merged.get(day, 0) + 2
+    for day, cnt in (user_activity or {}).items():
+        if isinstance(day, str) and re.fullmatch(r"20\d{2}-\d{2}-\d{2}", day) and isinstance(cnt, int) and cnt > 0:
+            merged[day] = merged.get(day, 0) + cnt
+    return merged
+
+
+def save_user_state(state: dict[str, Any]) -> None:
+    payload = json.dumps(state, ensure_ascii=False, indent=2)
+    with STATE_LOCK:
+        fd, tmp_name = tempfile.mkstemp(prefix="user_state_", suffix=".tmp", dir=str(STORAGE_DIR))
+        try:
+            with os.fdopen(fd, "w", encoding="utf-8") as f:
+                f.write(payload)
+            os.replace(tmp_name, STATE_FILE)
+        except Exception:
+            if os.path.exists(tmp_name):
+                os.unlink(tmp_name)
+            raise
+
+
+def clean_pdf_text(raw: str) -> str:
+    txt = raw.replace("\x0c", "\n\n---\n\n")
+    txt = re.sub(r"[ \t]{3,}", "  ", txt)
+    txt = re.sub(r"\n{3,}", "\n\n", txt)
+    return txt.strip()
+
+
+def filter_extracted_pngs(img_dir: Path, slug: str, filename: str) -> list[dict[str, str]]:
+    """Keep only meaningful content diagrams; drop tiny UI icons and 1-channel B/W alpha masks."""
+    figures: list[dict[str, str]] = []
+    for img_path in sorted(img_dir.glob("fig-*.png")):
+        try:
+            if img_path.stat().st_size < 12 * 1024:
+                img_path.unlink(missing_ok=True)
+                continue
+            with Image.open(img_path) as im:
+                w, h = im.size
+                if w < 220 or h < 140 or im.mode in ("1", "L", "LA"):
+                    img_path.unlink(missing_ok=True)
+                    continue
+        except Exception:
+            continue
+        figures.append({
+            "type": "static",
+            "path": f"./assets/imported/{slug}/{img_path.name}",
+            "src": f"./assets/imported/{slug}/{img_path.name}",
+            "caption": f"自动提取自 {filename}（{img_path.stem}）",
+        })
+    return figures
+
+
+def split_text_into_sections(title: str, text: str, max_sections: int = 6) -> list[dict[str, str]]:
+    cleaned = clean_pdf_text(text)
+    if not cleaned:
+        return []
+    if "\n## " in cleaned:
+        chunks = [p.strip() for p in re.split(r"\n(?=##\s+)", cleaned) if p.strip()]
+    else:
+        chunks = [p.strip() for p in re.split(r"\n---\n", cleaned) if p.strip()]
+    sections: list[dict[str, str]] = []
+    for i, chunk in enumerate(chunks[:max_sections], start=1):
+        lines = [ln.strip() for ln in chunk.splitlines() if ln.strip()]
+        sec_title = re.sub(r"^#+\s*", "", lines[0])[:56] if lines else f"{title}（第 {i} 部分）"
+        body = "\n".join(lines[1:]) if len(lines) > 1 else chunk
+        sections.append({"title": f"导入精要 {i}：{sec_title}", "body": body[:2400]})
+    return sections
+
+
+def parse_master_catalog() -> dict[str, Any]:
+    catalog_path = STUDY_DIR / "知识点目录" / "00-知识点总目录.md"
+    if not catalog_path.exists():
+        return {"parts": [], "chapters": [], "nodes": []}
+
+    text = catalog_path.read_text(encoding="utf-8")
+    parts: list[dict[str, Any]] = []
+    chapters: list[dict[str, Any]] = []
+    nodes: list[dict[str, Any]] = []
+
+    current_part: dict[str, Any] | None = None
+    current_chapter: dict[str, Any] | None = None
+    current_section: str = ""
+
+    part_meta = [
+        {"color": "#1A7A5C", "tint": "#ECF7F3", "cover": "./assets/chapter-search.jpg", "subtitle": "Python 工程 · PostgreSQL 建模 · 混合检索基线"},
+        {"color": "#285DC8", "tint": "#EEF4FE", "cover": "./assets/chapter-agent.jpg", "subtitle": "Redis 异步状态机 · 受控 Agent · MCP · 引用强校验"},
+        {"color": "#624FD4", "tint": "#F3F1FE", "cover": "./assets/chapter-systems.jpg", "subtitle": "防泄露消融评测 · 极简工作台 · 线上 HTTPS 部署"},
+        {"color": "#B86A14", "tint": "#FDF5E7", "cover": "./assets/chapter-career.jpg", "subtitle": "高密度简历收口 · 高频八股串联 · 梯度开投冲刺"},
+    ]
+
+    for raw_line in text.splitlines():
+        line = raw_line.strip()
+        if not line:
+            continue
+
+        m_part = re.match(r"^##\s+(第[一二三四]篇[：:].+)$", line)
+        if m_part:
+            idx = len(parts)
+            pm = part_meta[idx % len(part_meta)]
+            current_part = {
+                "id": f"part-{idx + 1}",
+                "index": idx + 1,
+                "title": m_part.group(1).strip(),
+                "shortTitle": m_part.group(1).split("：")[-1].split("（")[0].strip(),
+                "color": pm["color"],
+                "tint": pm["tint"],
+                "cover": pm["cover"],
+                "subtitle": pm["subtitle"],
+            }
+            parts.append(current_part)
+            continue
+
+        m_chap = re.match(r"^###\s+(.+)$", line)
+        if m_chap and current_part:
+            raw_title = m_chap.group(1).strip()
+            m_week = re.search(r"(W\d+)", raw_title)
+            week_code = m_week.group(1) if m_week else f"W{len(chapters) + 1:02d}"
+            m_dates = re.search(r"`([^`]+)`", raw_title)
+            dates = m_dates.group(1) if m_dates else ""
+            clean_title = re.sub(r"（[^）]+）", "", raw_title).strip()
+            current_chapter = {
+                "id": f"chap-{len(chapters) + 1}",
+                "index": len(chapters) + 1,
+                "partId": current_part["id"],
+                "partTitle": current_part["title"],
+                "color": current_part["color"],
+                "week": week_code,
+                "dates": dates,
+                "title": clean_title,
+                "rawTitle": raw_title,
+            }
+            chapters.append(current_chapter)
+            current_section = ""
+            continue
+
+        m_sec = re.match(r"^####\s+(.+)$", line)
+        if m_sec:
+            current_section = m_sec.group(1).strip()
+            continue
+
+        m_item = re.match(r"^-\s+\[([ x~])\]\s+([\d.]+)\s+`\[([^\]]+)\]`\s+(.+)$", line)
+        if m_item and current_chapter and current_part:
+            raw_status = m_item.group(1)
+            status = "mastered" if raw_status == "x" else ("partial" if raw_status == "~" else "todo")
+            code = m_item.group(2).strip()
+            priority = m_item.group(3).strip()
+            rest = m_item.group(4).strip()
+
+            note = ""
+            m_note = re.search(r"\*\((.+)\)\*$", rest)
+            if m_note:
+                note = m_note.group(1).strip()
+                rest = rest[: m_note.start()].strip()
+
+            # Accurate interactive lab mapping (fixes M4!)
+            lab_id = None
+            if code.startswith(("3.1", "3.2", "3.3")):
+                lab_id = "hybrid-rrf"
+            elif code == "2.3.3" or code.startswith("3.4"):
+                lab_id = "mvcc"
+            elif code.startswith(("4.2.0", "5.3", "1.3.3")):
+                lab_id = "asyncio-loop"
+            elif code == "2.4.3":
+                lab_id = "lru-cache"
+
+            node_obj = {
+                "id": f"kp-{code}",
+                "code": code,
+                "title": re.sub(r"\*\*(.+?)\*\*", r"\1", rest).replace("`", ""),
+                "status": status,
+                "priority": priority,
+                "partId": current_part["id"],
+                "chapterId": current_chapter["id"],
+                "chapterTitle": current_chapter["title"],
+                "week": current_chapter["week"],
+                "section": current_section,
+                "color": current_part["color"],
+                "sourceNote": note,
+                "userNote": "",
+                "codeSnippet": "",
+                "labId": lab_id,
+                "isCustom": False,
+            }
+            node_obj["rich"] = get_rich_note(node_obj)
+            nodes.append(node_obj)
+
+    return {"parts": parts, "chapters": chapters, "nodes": nodes}
+
+
+def parse_progress_status() -> dict[str, Any]:
+    path = STUDY_DIR / "学习进度状态.md"
+    info: dict[str, Any] = {
+        "lastUpdated": "2026-12-25 17:48",
+        "currentWeek": "W03 核心检索全通！（2026-12-25 周五收官）",
+        "nextEntry": "明日（2026-12-26 周六）：① 3.4 MVCC 多版本并发控制与锁/死锁；② 算法清账（LC 3/438 盲敲 + 链表剩 3 题 + LC 146 LRU）",
+        "blindspots": [
+            {
+                "id": "bs-badcase-1",
+                "tag": "真实 Bad Case #1",
+                "severity": "high",
+                "title": '查询含 "2.14.4" 时 plainto_tsquery 强绑版本号导致 FTS 漏召回',
+                "detail": "plainto_tsquery 用 & 连接所有词，用户贴新版本号 2.14.4 时老版本同款报错帖被 FTS 误杀，全靠 pg_trgm 路兜底。",
+                "relatedNodeId": "kp-3.3.2",
+            },
+            {
+                "id": "bs-val-vs-type",
+                "tag": "W02 模面复测",
+                "severity": "medium",
+                "title": "Pydantic 校验异常：ValueError → 422 vs TypeError → 500",
+                "detail": "主动抛 ValueError 会被包装为 ValidationError 返 422；naive/aware datetime 相减抛 TypeError 会直接穿透变 500。",
+                "relatedNodeId": "kp-2.1.2",
+            },
+            {
+                "id": "bs-alembic-stamp",
+                "tag": "W02 模面复测",
+                "severity": "medium",
+                "title": "alembic stamp head 只改记账表，不执行任何 DDL",
+                "detail": "存量库 5,856 条数据首次接入 Alembic 必须用 stamp head 认领基线，空库才直接 upgrade head。",
+                "relatedNodeId": "kp-2.2.4",
+            },
+            {
+                "id": "bs-back-table",
+                "tag": "W02 模面复测",
+                "severity": "medium",
+                "title": "回表是二级索引树 → 同一张表的主键聚簇索引树（非跨表）",
+                "detail": "覆盖索引（Index Only Scan）把查询列全放进二级索引叶子节点，省掉按主键二次随机 IO。",
+                "relatedNodeId": "kp-2.3.2",
+            },
+            {
+                "id": "bs-algo-48h",
+                "tag": "48h 盲敲警报",
+                "severity": "high",
+                "title": "LC 3 / LC 438 盲敲升 [x] + 明日手撕 LC 146 LRU",
+                "detail": "LC 3 盯防 max(last_pos[ch]+1, left)；LC 146 牢记节点里必须同时存 key 和 val 才能同步删哈希表。",
+                "relatedNodeId": "kp-2.4.3",
+            },
+        ],
+        "deadlines": [
+            {"id": "dl-1", "name": "死线 1 · 无 LLM 后端基线", "date": "2027-01-03", "target": "混合检索 + Redis 异步幂等 + SSE 可演示"},
+            {"id": "dl-2", "name": "死线 2 · 四版本消融出数", "date": "2027-01-24", "target": "Recall@5 / MRR / 误判率 / P95 / 成本跑分表"},
+            {"id": "dl-3", "name": "死线 3 · v1.0 功能冻结", "date": "2027-02-07", "target": "Docker 一键复现 + pytest 离线单测封版"},
+        ],
+    }
+
+    if path.exists():
+        text = path.read_text(encoding="utf-8")
+        for line in text.splitlines():
+            if "**最后更新时间**" in line:
+                m = re.search(r"`([^`]+)`", line)
+                if m:
+                    info["lastUpdated"] = m.group(1)
+            elif "**当前周次与日期**" in line:
+                m = re.search(r"`([^`]+)`", line)
+                if m:
+                    info["currentWeek"] = m.group(1)
+            elif "**下一小节精确切入点**" in line:
+                m = re.search(r"`([^`]+)`", line)
+                if m:
+                    info["nextEntry"] = m.group(1)
+    return info
+
+
+def parse_hot100_and_interviews() -> dict[str, Any]:
+    path = STUDY_DIR / "03-算法与八股12周打卡清单.md"
+    weeks: list[dict[str, Any]] = []
+    stress_tests: list[dict[str, Any]] = []
+    if not path.exists():
+        return {"weeks": weeks, "stressTests": stress_tests}
+
+    text = path.read_text(encoding="utf-8")
+    for line in text.splitlines():
+        if line.startswith("| **W"):
+            cols = [c.strip() for c in line.strip("|").split("|")]
+            if len(cols) >= 5:
+                week = cols[0].replace("**", "").strip()
+                topic = cols[1].replace("**", "").strip()
+                raw_probs = re.sub(r"（选做：[^）]+）", "", cols[3].strip())
+                problems = []
+                for p in re.split(r"[,，]", raw_probs):
+                    clean = p.replace("**", "").replace("`", "").strip()
+                    if clean:
+                        problems.append({"id": f"{week}-{clean}", "label": clean})
+                weeks.append({
+                    "week": week,
+                    "topic": topic,
+                    "problems": problems,
+                    "goal": cols[4].replace("**", "").replace("`", "").strip(),
+                })
+
+    sec = text.split("## 三、面试官必问的 8 个“项目压测题”")
+    if len(sec) > 1:
+        block = sec[1].split("## 四、")[0]
+        for m in re.finditer(r"^\d+\.\s+\*\*(.+?)\*\*[：:]\s*(.+)$", block, re.MULTILINE):
+            stress_tests.append({
+                "title": m.group(1).strip(),
+                "question": m.group(2).replace("**", "").replace("`", "").strip(),
+            })
+    return {"weeks": weeks, "stressTests": stress_tests}
+
+
+def discover_extra_downloads_pdfs() -> list[dict[str, Any]]:
+    """Live scan /home/peng/Downloads for any NEW study PDFs added by the user (fixes M2)."""
+    known_names = {p["filename"] for p in DOWNLOADS_TEXTBOOK_PDFS}
+    extras: list[dict[str, Any]] = []
+    if not DOWNLOADS_DIR.exists():
+        return extras
+    for pdf_path in sorted(DOWNLOADS_DIR.glob("*.pdf"), key=lambda p: p.stat().st_mtime, reverse=True):
+        if pdf_path.name in known_names:
+            continue
+        if any(kw.lower() in pdf_path.name.lower() for kw in STUDY_PDF_KEYWORDS):
+            extras.append({
+                "id": f"dl-auto-{pdf_path.name}",
+                "kind": "downloads_auto_pdf",
+                "path": f"dl-auto-{pdf_path.name}",
+                "title": pdf_path.stem,
+                "group": "Gemini 教材级详版 PDF（Downloads 融合）",
+                "badge": "Downloads 新发现 PDF",
+                "sizeKb": round(pdf_path.stat().st_size / 1024, 1),
+                "imgCount": 0,
+                "mtime": time.strftime("%Y-%m-%d", time.localtime(pdf_path.stat().st_mtime)),
+            })
+    return extras
+
+
+def index_all_library_docs(user_state: dict[str, Any]) -> list[dict[str, Any]]:
+    docs: list[dict[str, Any]] = []
+
+    # 1. Pre-extracted 3 Downloads Textbook PDFs + auto-discovered new study PDFs
+    for pdf in DOWNLOADS_TEXTBOOK_PDFS:
+        full_pdf = DOWNLOADS_DIR / pdf["filename"]
+        size_kb = round(full_pdf.stat().st_size / 1024, 1) if full_pdf.exists() else 0
+        mtime = time.strftime("%Y-%m-%d", time.localtime(full_pdf.stat().st_mtime)) if full_pdf.exists() else "2026-12-25"
+        docs.append({
+            "id": pdf["id"],
+            "kind": "downloads_pdf",
+            "path": pdf["id"],
+            "title": pdf["title"],
+            "group": "Gemini 教材级详版 PDF（Downloads 融合）",
+            "badge": pdf["badge"],
+            "sizeKb": size_kb,
+            "imgCount": len(pdf["figures"]),
+            "mtime": mtime,
+        })
+    docs.extend(discover_extra_downloads_pdfs())
+
+    # 2. User-imported future PDFs / Markdown notes
+    for imp in user_state.get("importedDocs", []):
+        docs.append({
+            "id": imp["id"],
+            "kind": "imported",
+            "path": imp["id"],
+            "title": imp["title"],
+            "group": "网页导入的新笔记（随时拖入新增）",
+            "badge": imp.get("badge", "已导入"),
+            "sizeKb": imp.get("sizeKb", 0),
+            "imgCount": len(imp.get("figures", [])),
+            "mtime": imp.get("mtime", ""),
+        })
+
+    # 3. Desktop study notes (dynamically scanning all daily, topic, and root *.md!)
+    if STUDY_DIR.exists():
+        def add_md(rel: Path, group: str, badge: str) -> None:
+            full = STUDY_DIR / rel
+            if not full.exists():
+                return
+            content = full.read_text(encoding="utf-8", errors="ignore")
+            m_h1 = re.search(r"^#\s+(.+)$", content, re.MULTILINE)
+            title = m_h1.group(1).strip() if m_h1 else rel.stem
+            img_count = len(re.findall(r"!\[[^\]]*\]\([^)]+\)", content))
+            docs.append({
+                "id": rel.as_posix(),
+                "kind": "desktop_md",
+                "path": rel.as_posix(),
+                "title": title,
+                "group": group,
+                "badge": badge,
+                "sizeKb": round(full.stat().st_size / 1024, 1),
+                "imgCount": img_count,
+                "mtime": time.strftime("%Y-%m-%d", time.localtime(full.stat().st_mtime)),
+            })
+
+        daily_root = STUDY_DIR / "每日学习笔记"
+        if daily_root.exists():
+            for md in sorted(daily_root.rglob("*.md"), reverse=True):
+                if md.name.startswith("00-"):
+                    continue
+                rel = md.relative_to(STUDY_DIR)
+                week_tag = rel.parts[1] if len(rel.parts) > 2 else "Daily"
+                add_md(rel, "桌面每日图文讲义与复盘", week_tag)
+
+        topic_root = STUDY_DIR / "知识点目录"
+        if topic_root.exists():
+            for md in sorted(topic_root.glob("*.md")):
+                if md.name.startswith("00-"):
+                    continue
+                add_md(md.relative_to(STUDY_DIR), "六大专题分册", "专题")
+
+        root_badges = {
+            "01-求职总规划与12周日程表.md": "总纲",
+            "02-核心项目蓝图-Issue查重与分诊工作台.md": "蓝图",
+            "03-算法与八股12周打卡清单.md": "打卡",
+            "06-各大厂AI后端实习JD汇总与能力重要性排行.md": "JD 调研",
+            "学习进度状态.md": "进度状态",
+        }
+        for md in sorted(STUDY_DIR.glob("*.md")):
+            if "提示词" in md.name:
+                continue
+            add_md(Path(md.name), "规划与蓝图文档", root_badges.get(md.name, "文档"))
+
+    return docs
+
+
+def safe_study_path(rel_str: str) -> Path | None:
+    try:
+        candidate = (STUDY_DIR / rel_str).resolve()
+        if STUDY_DIR.resolve() in candidate.parents and candidate.exists():
+            return candidate
+    except Exception:
+        return None
+    return None
+
+
+def safe_confined_path(base_dir: Path, target_str: str) -> Path | None:
+    try:
+        candidate = Path(target_str).resolve()
+        if base_dir.resolve() in candidate.parents and candidate.exists():
+            return candidate
+    except Exception:
+        return None
+    return None
+
+
+def apply_overrides_to_node(node: dict[str, Any], ov: dict[str, Any]) -> None:
+    for k in ("status", "userNote", "codeSnippet"):
+        if k in ov:
+            node[k] = ov[k]
+    if "extraImages" in ov:
+        node["rich"]["realImages"] = list(node["rich"].get("realImages", [])) + list(ov["extraImages"])
+    if "extraSections" in ov:
+        node["rich"]["deepSections"] = list(node["rich"].get("deepSections", [])) + list(ov["extraSections"])
+
+
+def build_bootstrap_payload() -> dict[str, Any]:
+    with STATE_LOCK:
+        state = load_user_state()
+        hot100_state = state.get("hot100", {})
+        if not hot100_state:
+            hot100_state = {
+                "W01-1 两数之和": "blind_ac",
+                "W01-49 字母异位词分组": "blind_ac",
+                "W01-128 最长连续序列": "blind_ac",
+                "W01-283 移动零": "blind_ac",
+                "W01-11 盛最多水的容器": "blind_ac",
+                "W01-15 三数之和": "blind_ac",
+                "W01-560 和为 K 的子数组": "blind_ac",
+                "W01-189 轮转数组": "blind_ac",
+                "W01-238 除自身以外数组的乘积": "blind_ac",
+                "W02-3 无重复字符的最长子串": "reviewed",
+                "W02-438 字母异位词": "reviewed",
+                "W02-160 相交链表": "blind_ac",
+                "W02-206 反转链表": "blind_ac",
+                "W02-21 合并有序链表": "blind_ac",
+                "W02-141/142 环形链表 I/II": "reviewed",
+            }
+            state["hot100"] = hot100_state
+            save_user_state(state)
+        elif "W02-141/142 环形链表 I/I" in hot100_state and "W02-141/142 环形链表 I/II" not in hot100_state:
+            hot100_state["W02-141/142 环形链表 I/II"] = hot100_state.pop("W02-141/142 环形链表 I/I")
+            state["hot100"] = hot100_state
+            save_user_state(state)
+        state_snap = copy.deepcopy(state)
+
+    catalog = parse_master_catalog()
+    overrides = state_snap.get("nodeOverrides", {})
+
+    for node in catalog["nodes"]:
+        ov = overrides.get(node["id"])
+        if ov:
+            apply_overrides_to_node(node, ov)
+
+    custom_nodes = copy.deepcopy(state_snap.get("customNodes", []))
+    for cn in custom_nodes:
+        if "rich" not in cn:
+            cn["rich"] = get_rich_note(cn)
+        ensure_v3_defaults_for_custom(cn)
+        ov = overrides.get(cn["id"])
+        if ov:
+            apply_overrides_to_node(cn, ov)
+
+    all_nodes = catalog["nodes"] + custom_nodes
+    progress = parse_progress_status()
+    hot100_data = parse_hot100_and_interviews()
+    notes_index = index_all_library_docs(state_snap)
+
+    return {
+        "sourceDir": str(STUDY_DIR),
+        "parts": catalog["parts"],
+        "chapters": catalog["chapters"],
+        "nodes": all_nodes,
+        "progress": progress,
+        "hot100": {
+            "weeks": hot100_data["weeks"],
+            "stressTests": hot100_data["stressTests"],
+            "statusMap": state_snap.get("hot100", {}),
+        },
+        "notes": notes_index,
+        "resolvedBlindspots": state_snap.get("resolvedBlindspots", []),
+        "architectureLayers": copy.deepcopy(ARCHITECTURE_LAYERS),
+        "weakNodeIds": state_snap.get("weakNodeIds", []),
+        "mockHistory": state_snap.get("mockHistory", [])[:20],
+        "studyActivity": collect_real_activity_heatmap(state_snap.get("studyActivity", {})),
+        "srsReviews": state_snap.get("srsReviews", {}),
+    }
+
+
+def default_chapter_fallback() -> dict[str, Any]:
+    return {"id": "chap-1", "partId": "part-1", "week": "W01", "title": "通用学习笔记", "color": "#1A7A5C"}
+
+
+def infer_diagram_for_chapter(chap: dict[str, Any]) -> str:
+    week = str(chap.get("week", "W03"))
+    mapping = {
+        "W01": "python-engineering", "W02": "btree-index", "W03": "hybrid-rrf",
+        "W04": "async-arq-sse", "W05": "agent-fsm-mcp", "W06": "citation-gate",
+        "W07": "eval-temporal", "W08": "network-tcp-sse", "W09": "deploy-testing",
+        "W10": "deploy-testing",
+    }
+    return mapping.get(week, pick_svg_diagram("5.2"))
+
+
+def ingest_uploaded_file(body: dict[str, Any], state: dict[str, Any]) -> tuple[dict[str, Any], int]:
+    filename = Path(str(body.get("filename", "")).strip()).name
+    suffix = Path(filename).suffix.lower()
+    if not filename or suffix not in ALLOWED_IMPORT_EXTS:
+        return {"error": f"仅支持导入 {', '.join(sorted(ALLOWED_IMPORT_EXTS))} 文件"}, 400
+
+    content_b64 = str(body.get("contentBase64", "")).strip()
+    if "," in content_b64 and content_b64.startswith("data:"):
+        content_b64 = content_b64.split(",", 1)[1]
+    content_b64 = re.sub(r"\s+", "", content_b64)
+    if not content_b64:
+        return {"error": "文件内容为空"}, 400
+
+    try:
+        raw_bytes = base64.b64decode(content_b64, validate=True)
+    except (binascii.Error, ValueError):
+        return {"error": "无效的 Base64 文件编码"}, 400
+
+    if not raw_bytes or len(raw_bytes) > MAX_IMPORT_BYTES:
+        return {"error": "文件体积超出限制（最大 30 MB）"}, 400
+
+    target_node_id = str(body.get("targetNodeId", "")).strip()
+    chapter_id = str(body.get("chapterId", "chap-3")).strip()
+
+    slug = f"imp-{int(time.time() * 1000)}"
+    saved_file = IMPORTED_DOCS_DIR / f"{slug}{suffix}"
+    saved_file.write_bytes(raw_bytes)
+
+    extracted_text = ""
+    figures: list[dict[str, str]] = []
+    doc_format = "pdf" if suffix == ".pdf" else "markdown"
+
+    if suffix == ".pdf":
+        txt_out = IMPORTED_DOCS_DIR / f"{slug}.txt"
+        img_dir = IMPORTED_ASSETS_DIR / slug
+        img_dir.mkdir(parents=True, exist_ok=True)
+        try:
+            subprocess.run(["pdftotext", "-layout", str(saved_file), str(txt_out)], timeout=30, check=False)
+            subprocess.run(["pdfimages", "-png", str(saved_file), str(img_dir / "fig")], timeout=30, check=False)
+        except (FileNotFoundError, subprocess.TimeoutExpired):
+            pass
+        if txt_out.exists():
+            extracted_text = clean_pdf_text(txt_out.read_text(encoding="utf-8", errors="ignore"))
+            txt_out.write_text(extracted_text, encoding="utf-8")
+        figures = filter_extracted_pngs(img_dir, slug, filename)
+    else:
+        extracted_text = raw_bytes.decode("utf-8", errors="ignore")
+
+    title = Path(filename).stem
+    doc_entry = {
+        "id": slug,
+        "filename": filename,
+        "title": title,
+        "format": doc_format,
+        "badge": "导入 PDF" if suffix == ".pdf" else "导入 MD",
+        "sizeKb": round(len(raw_bytes) / 1024, 1),
+        "textFile": str(IMPORTED_DOCS_DIR / f"{slug}.txt") if suffix == ".pdf" else str(saved_file),
+        "rawFile": str(saved_file),
+        "figures": figures,
+        "mtime": time.strftime("%Y-%m-%d"),
+    }
+    state.setdefault("importedDocs", []).insert(0, doc_entry)
+
+    sections = split_text_into_sections(title, extracted_text)
+    created_node = None
+
+    if target_node_id:
+        ov = state.setdefault("nodeOverrides", {}).setdefault(target_node_id, {})
+        if figures:
+            ov.setdefault("extraImages", []).extend(figures)
+        if sections:
+            ov.setdefault("extraSections", []).extend(sections[:3])
+    else:
+        catalog = parse_master_catalog()
+        chapters = catalog["chapters"] or [default_chapter_fallback()]
+        chap = next((c for c in chapters if c["id"] == chapter_id), chapters[0])
+        custom_idx = len(state.get("customNodes", [])) + 1
+        created_node = {
+            "id": f"custom-{int(time.time() * 1000)}",
+            "code": f"导入.{custom_idx:02d}",
+            "title": title,
+            "status": "partial",
+            "priority": "必会",
+            "partId": chap["partId"],
+            "chapterId": chap["id"],
+            "chapterTitle": chap["title"],
+            "week": chap["week"],
+            "section": "自动导入笔记",
+            "color": chap["color"],
+            "sourceNote": f"自动提取自 {filename}（含 {len(figures)} 张配图）",
+            "userNote": "",
+            "codeSnippet": "",
+            "labId": None,
+            "isCustom": True,
+            "rich": {
+                "stars": "★★★ 导入精讲",
+                "readingMin": max(3, min(18, len(extracted_text) // 850)),
+                "sourceBadge": f"导入自 {filename}",
+                "intuition": f"已自动从「{filename}」抽取 {len(extracted_text)} 字正文与 {len(figures)} 张高清插图，完整原文已同步归档至「原稿与 PDF 资料馆」。",
+                "realImages": figures,
+                "svgDiagram": infer_diagram_for_chapter(chap),
+                "deepSections": sections or [{"title": "导入正文", "body": extracted_text[:2400]}],
+                "comparison": None,
+                "projectAnchor": f"归档于 {chap['week']} · {chap['title']}，随时可在 ⌘K 检索复盘。",
+                "codeLang": "text",
+                "codeExample": "",
+                "codeOutput": "",
+                "blindDrill": None,
+                "interviewStandard": [],
+                "interviewQA": [],
+            },
+        }
+        ensure_v3_defaults_for_custom(created_node)
+        state.setdefault("customNodes", []).append(created_node)
+
+    save_user_state(state)
+    return {
+        "ok": True,
+        "doc": doc_entry,
+        "createdNode": created_node,
+        "attachedTo": target_node_id or None,
+        "figureCount": len(figures),
+    }, 200
+
+
+class StudyHandbookHandler(BaseHTTPRequestHandler):
+    def log_message(self, format: str, *args: Any) -> None:
+        return
+
+    def _send_json(self, data: Any, status: int = 200) -> None:
+        raw = json.dumps(data, ensure_ascii=False).encode("utf-8")
+        self.send_response(status)
+        self.send_header("Content-Type", "application/json; charset=utf-8")
+        self.send_header("Content-Length", str(len(raw)))
+        self.send_header("Cache-Control", "no-store")
+        self.end_headers()
+        self.wfile.write(raw)
+
+    def _read_json_body(self) -> tuple[dict[str, Any] | None, int]:
+        try:
+            length = int(self.headers.get("Content-Length", "0"))
+        except ValueError:
+            return None, 400
+        if length <= 0:
+            return {}, 200
+        if length > MAX_IMPORT_BYTES + 12 * 1024 * 1024:  # allow base64 overhead
+            return None, 413
+        try:
+            raw = self.rfile.read(length)
+            parsed = json.loads(raw.decode("utf-8"))
+            if not isinstance(parsed, dict):
+                return None, 400
+            return parsed, 200
+        except Exception:
+            return None, 400
+
+    def do_GET(self) -> None:
+        parsed = urllib.parse.urlparse(self.path)
+        route = parsed.path
+        qs = urllib.parse.parse_qs(parsed.query)
+
+        if route in ("/api/bootstrap", "/api/sync"):
+            self._send_json(build_bootstrap_payload())
+            return
+
+        if route == "/api/note":
+            rel_path = qs.get("path", [""])[0]
+            kind = qs.get("kind", ["desktop_md"])[0]
+
+            # 1. Pre-extracted Downloads Textbook PDF
+            if kind == "downloads_pdf" or any(p["id"] == rel_path for p in DOWNLOADS_TEXTBOOK_PDFS):
+                pdf = next((p for p in DOWNLOADS_TEXTBOOK_PDFS if p["id"] == rel_path), None)
+                if not pdf:
+                    self._send_json({"error": "PDF not found"}, 404)
+                    return
+                txt = clean_pdf_text(pdf["extractText"].read_text(encoding="utf-8", errors="ignore")) if pdf["extractText"].exists() else ""
+                fp = DOWNLOADS_DIR / pdf["filename"]
+                mtime = time.strftime("%Y-%m-%d %H:%M", time.localtime(fp.stat().st_mtime)) if fp.exists() else "2026-12-25"
+                self._send_json({
+                    "kind": "downloads_pdf",
+                    "path": pdf["filename"],
+                    "title": pdf["title"],
+                    "rawPdfUrl": f"/api/download_pdf?id={urllib.parse.quote(pdf['id'])}",
+                    "figures": pdf["figures"],
+                    "text": txt,
+                    "mtime": mtime,
+                })
+                return
+
+            # 2. Auto-discovered new study PDF in Downloads
+            if rel_path.startswith("dl-auto-"):
+                fname = Path(rel_path[len("dl-auto-"):]).name
+                fp = safe_confined_path(DOWNLOADS_DIR, str(DOWNLOADS_DIR / fname))
+                if not fp or fp.suffix.lower() != ".pdf":
+                    self._send_json({"error": "PDF not found"}, 404)
+                    return
+                txt = ""
+                try:
+                    proc = subprocess.run(["pdftotext", "-layout", str(fp), "-"], capture_output=True, text=True, timeout=20, check=False)
+                    txt = clean_pdf_text(proc.stdout or "")
+                except Exception:
+                    pass
+                self._send_json({
+                    "kind": "downloads_pdf",
+                    "path": fp.name,
+                    "title": fp.stem,
+                    "rawPdfUrl": f"/api/download_pdf?id={urllib.parse.quote(rel_path)}",
+                    "figures": [],
+                    "text": txt,
+                    "mtime": time.strftime("%Y-%m-%d %H:%M", time.localtime(fp.stat().st_mtime)),
+                })
+                return
+
+            # 3. Imported doc (MD returns markdown; PDF returns text + rawPdfUrl!)
+            state = load_user_state()
+            imp = next((d for d in state.get("importedDocs", []) if d["id"] == rel_path), None)
+            if imp:
+                tf = safe_confined_path(IMPORTED_DOCS_DIR, imp.get("textFile", ""))
+                txt = tf.read_text(encoding="utf-8", errors="ignore") if tf else ""
+                fmt = imp.get("format", "markdown" if imp.get("filename", "").endswith((".md", ".markdown")) else "pdf")
+                if fmt == "markdown":
+                    self._send_json({
+                        "kind": "desktop_md",
+                        "path": imp["filename"],
+                        "title": imp["title"],
+                        "markdown": txt,
+                        "mtime": imp.get("mtime", ""),
+                    })
+                else:
+                    self._send_json({
+                        "kind": "imported_pdf",
+                        "path": imp["filename"],
+                        "title": imp["title"],
+                        "rawPdfUrl": f"/api/download_pdf?id={urllib.parse.quote(imp['id'])}",
+                        "figures": imp.get("figures", []),
+                        "text": txt,
+                        "mtime": imp.get("mtime", ""),
+                    })
+                return
+
+            # 4. Desktop Markdown
+            target = safe_study_path(rel_path)
+            if not target or target.suffix.lower() != ".md":
+                self._send_json({"error": "Note not found"}, 404)
+                return
+            content = target.read_text(encoding="utf-8", errors="ignore")
+            base_rel = target.parent.relative_to(STUDY_DIR)
+
+            def repl_img(m: re.Match[str]) -> str:
+                alt = m.group(1)
+                img_ref = m.group(2).strip()
+                if img_ref.startswith(("http://", "https://", "/")):
+                    return m.group(0)
+                resolved_rel = os.path.normpath((base_rel / img_ref).as_posix())
+                return f"![{alt}](/api/asset?path={urllib.parse.quote(resolved_rel)})"
+
+            rewritten = re.sub(r"!\[([^\]]*)\]\(([^)]+)\)", repl_img, content)
+            self._send_json({
+                "kind": "desktop_md",
+                "path": rel_path,
+                "markdown": rewritten,
+                "mtime": time.strftime("%Y-%m-%d %H:%M", time.localtime(target.stat().st_mtime)),
+            })
+            return
+
+        if route == "/api/download_pdf":
+            pid = qs.get("id", [""])[0]
+            fp: Path | None = None
+            pdf = next((p for p in DOWNLOADS_TEXTBOOK_PDFS if p["id"] == pid), None)
+            if pdf:
+                fp = safe_confined_path(DOWNLOADS_DIR, str(DOWNLOADS_DIR / pdf["filename"]))
+            elif pid.startswith("dl-auto-"):
+                fname = Path(pid[len("dl-auto-"):]).name
+                fp = safe_confined_path(DOWNLOADS_DIR, str(DOWNLOADS_DIR / fname))
+            else:
+                state = load_user_state()
+                imp = next((d for d in state.get("importedDocs", []) if d["id"] == pid), None)
+                if imp:
+                    fp = safe_confined_path(IMPORTED_DOCS_DIR, imp.get("rawFile", ""))
+            if not fp or fp.suffix.lower() != ".pdf":
+                self.send_error(404)
+                return
+            data = fp.read_bytes()
+            self.send_response(200)
+            self.send_header("Content-Type", "application/pdf")
+            self.send_header("Content-Length", str(len(data)))
+            self.end_headers()
+            self.wfile.write(data)
+            return
+
+        if route == "/api/asset":
+            rel_path = qs.get("path", [""])[0]
+            target = safe_study_path(rel_path)
+            if not target:
+                self.send_error(404, "Asset not found")
+                return
+            ctype, _ = mimetypes.guess_type(str(target))
+            data = target.read_bytes()
+            self.send_response(200)
+            self.send_header("Content-Type", ctype or "application/octet-stream")
+            self.send_header("Content-Length", str(len(data)))
+            self.send_header("Cache-Control", "public, max-age=3600")
+            self.end_headers()
+            self.wfile.write(data)
+            return
+
+        if route.startswith("/api/"):
+            self._send_json({"error": "Not found"}, 404)
+            return
+
+        # Static web files (proper 404 for missing assets/files, SPA fallback only for extensionless routes!)
+        rel_file = "index.html" if route in ("/", "") else route.lstrip("/")
+        file_path = (WEB_DIR / rel_file).resolve()
+        if WEB_DIR.resolve() not in file_path.parents and file_path != WEB_DIR.resolve():
+            self.send_error(403)
+            return
+        if not file_path.exists() or file_path.is_dir():
+            if route.startswith("/assets/") or Path(rel_file).suffix != "":
+                self.send_error(404, "File not found")
+                return
+            file_path = WEB_DIR / "index.html"
+
+        ctype, _ = mimetypes.guess_type(str(file_path))
+        if file_path.suffix == ".js": ctype = "application/javascript; charset=utf-8"
+        elif file_path.suffix == ".css": ctype = "text/css; charset=utf-8"
+        elif file_path.suffix == ".html": ctype = "text/html; charset=utf-8"
+
+        data = file_path.read_bytes()
+        self.send_response(200)
+        self.send_header("Content-Type", ctype or "application/octet-stream")
+        self.send_header("Content-Length", str(len(data)))
+        self.send_header("Cache-Control", "no-store")
+        self.end_headers()
+        self.wfile.write(data)
+
+    def do_POST(self) -> None:
+        parsed = urllib.parse.urlparse(self.path)
+        route = parsed.path
+        body, status = self._read_json_body()
+        if body is None:
+            self._send_json({"error": "请求体无效或过大"}, status)
+            return
+
+        with STATE_LOCK:
+            self._handle_post_locked(route, body)
+
+    def _handle_post_locked(self, route: str, body: dict[str, Any]) -> None:
+        state = load_user_state()
+
+        if route == "/api/asset/paste":
+            raw_b64 = body.get("contentBase64", "")
+            if not isinstance(raw_b64, str) or not raw_b64.strip():
+                self._send_json({"error": "missing image payload"}, 400)
+                return
+            payload_str = raw_b64.strip()
+            if "," in payload_str and payload_str.lower().startswith("data:"):
+                payload_str = payload_str.split(",", 1)[1]
+            payload_str = re.sub(r"\s+", "", payload_str)
+            try:
+                img_bytes = base64.b64decode(payload_str, validate=True)
+            except (binascii.Error, ValueError):
+                self._send_json({"error": "invalid base64 image"}, 400)
+                return
+            if len(img_bytes) == 0 or len(img_bytes) > MAX_PASTE_BYTES:
+                self._send_json({"error": "image size must be between 1B and 8MB"}, 413 if len(img_bytes) > MAX_PASTE_BYTES else 400)
+                return
+            try:
+                with Image.open(io.BytesIO(img_bytes)) as im:
+                    fmt = (im.format or "").upper()
+                    if fmt not in ("PNG", "JPEG", "WEBP", "GIF"):
+                        self._send_json({"error": "unsupported image format (PNG/JPEG/WEBP/GIF only)"}, 400)
+                        return
+                    w, h = im.size
+                    if w < 4 or h < 4 or w > 8000 or h > 8000:
+                        self._send_json({"error": "invalid image dimensions"}, 400)
+                        return
+                    im.verify()
+                    ext = "jpg" if fmt == "JPEG" else fmt.lower()
+            except Exception:
+                self._send_json({"error": "corrupted or invalid image file"}, 400)
+                return
+
+            digest = hashlib.sha256(img_bytes).hexdigest()[:10]
+            fname = f"paste_{int(time.time() * 1000)}_{digest}.{ext}"
+            out_path = IMPORTED_ASSETS_DIR / fname
+            out_path.write_bytes(img_bytes)
+            _bump_activity(state, 1)
+            save_user_state(state)
+            self._send_json({
+                "ok": True,
+                "url": f"./assets/imported/{fname}",
+                "width": w,
+                "height": h,
+            })
+            return
+
+        if route == "/api/srs/complete":
+            item_id = body.get("id", "")
+            outcome = body.get("outcome", "pass")
+            if not isinstance(item_id, str) or not item_id.strip() or len(item_id.strip()) > 120:
+                self._send_json({"error": "missing or invalid id"}, 400)
+                return
+            if outcome not in ("pass", "again"):
+                self._send_json({"error": "outcome must be 'pass' or 'again'"}, 400)
+                return
+            item_id = item_id.strip()
+            catalog = parse_master_catalog()
+            valid_node_ids = {n["id"] for n in catalog.get("nodes", [])} | {
+                cn.get("id", "") for cn in state.get("customNodes", [])
+            }
+            hot100_ids = {
+                p["id"]
+                for w in parse_hot100_and_interviews().get("weeks", [])
+                for p in w.get("problems", [])
+            }
+            if item_id not in valid_node_ids and item_id not in hot100_ids:
+                self._send_json({"error": "unknown item id"}, 400)
+                return
+            existing = state.setdefault("srsReviews", {}).get(item_id, {})
+            kind = "hot100" if item_id in hot100_ids else "node"
+            prev_streak = int(existing.get("streak", 0)) if isinstance(existing.get("streak"), int) else 0
+            if outcome == "pass":
+                next_streak = prev_streak + 1
+                next_hours = 168 if next_streak == 1 else 504 if next_streak == 2 else 720
+                _schedule_srs(state, item_id, next_hours, kind=kind, streak=next_streak)
+                if kind == "hot100":
+                    state.setdefault("hot100", {})[item_id] = "blind_ac"
+            else:
+                _schedule_srs(state, item_id, 48, kind=kind, streak=0)
+            _bump_activity(state, 2)
+            save_user_state(state)
+            self._send_json({
+                "ok": True,
+                "srsReviews": state["srsReviews"],
+                "hot100StatusMap": state.get("hot100", {}),
+                "studyActivity": collect_real_activity_heatmap(state.get("studyActivity", {})),
+            })
+            return
+
+        if route == "/api/import":
+            res, code = ingest_uploaded_file(body, state)
+            self._send_json(res, code)
+            return
+
+        if route == "/api/node/state":
+            node_id = body.get("id", "")
+            if not isinstance(node_id, str) or not node_id.strip():
+                self._send_json({"error": "missing or invalid id"}, 400)
+                return
+            node_id = node_id.strip()
+            if "status" in body and body["status"] not in ("todo", "partial", "mastered"):
+                self._send_json({"error": "invalid status"}, 400)
+                return
+            updated_custom = False
+            for cn in state.get("customNodes", []):
+                if cn["id"] == node_id:
+                    for field in ("status", "userNote", "codeSnippet"):
+                        if field in body and isinstance(body[field], str):
+                            cn[field] = body[field]
+                    updated_custom = True
+                    break
+            if not updated_custom:
+                ov = state.setdefault("nodeOverrides", {}).setdefault(node_id, {})
+                for field in ("status", "userNote", "codeSnippet"):
+                    if field in body and isinstance(body[field], str):
+                        ov[field] = body[field]
+            if body.get("status") == "partial":
+                _schedule_srs(state, node_id, 48, kind="node", streak=0)
+            elif body.get("status") == "mastered":
+                _schedule_srs(state, node_id, 168, kind="node", streak=1)
+            _bump_activity(state, 1)
+            save_user_state(state)
+            self._send_json({
+                "ok": True,
+                "id": node_id,
+                "srsReviews": state.get("srsReviews", {}),
+                "studyActivity": collect_real_activity_heatmap(state.get("studyActivity", {})),
+            })
+            return
+
+        if route == "/api/node/create":
+            title = str(body.get("title", "")).strip()
+            chapter_id = str(body.get("chapterId", "chap-3"))
+            if not title:
+                self._send_json({"error": "title required"}, 400)
+                return
+            catalog = parse_master_catalog()
+            chapters = catalog["chapters"] or [default_chapter_fallback()]
+            chap = next((c for c in chapters if c["id"] == chapter_id), chapters[0])
+            custom_idx = len(state.get("customNodes", [])) + 1
+            intuition = str(body.get("intuition", "")).strip() or f"围绕「{title}」整理的个人深度实战笔记。"
+            user_note = str(body.get("userNote", "")).strip()
+            code_snip = str(body.get("codeSnippet", "")).strip()
+            svg_choice = str(body.get("svgDiagram", "")).strip() or infer_diagram_for_chapter(chap)
+
+            new_node = {
+                "id": f"custom-{int(time.time() * 1000)}",
+                "code": f"笔记.{custom_idx:02d}",
+                "title": title,
+                "status": body.get("status", "partial"),
+                "priority": body.get("priority", "必会"),
+                "partId": chap["partId"],
+                "chapterId": chap["id"],
+                "chapterTitle": chap["title"],
+                "week": chap["week"],
+                "section": "个人沉淀笔记",
+                "color": chap["color"],
+                "sourceNote": "手动录入的个人知识卡片",
+                "userNote": user_note,
+                "codeSnippet": code_snip,
+                "labId": None,
+                "isCustom": True,
+                "rich": {
+                    "stars": "★★★ 个人精编",
+                    "readingMin": 4,
+                    "sourceBadge": "个人沉淀笔记",
+                    "intuition": intuition,
+                    "realImages": [],
+                    "svgDiagram": svg_choice,
+                    "deepSections": [{"title": "核心拆解与实战总结", "body": user_note or intuition}],
+                    "comparison": None,
+                    "projectAnchor": f"归档于 {chap['week']} · {chap['title']}，随时可在 ⌘K 检索复盘。",
+                    "codeLang": "python",
+                    "codeExample": code_snip,
+                    "codeOutput": "",
+                    "blindDrill": None,
+                    "interviewStandard": [],
+                    "interviewQA": [{"q": f"请用 60 秒向面试官讲清「{title}」的核心原理与工程边界？", "a": user_note or intuition}],
+                },
+            }
+            ensure_v3_defaults_for_custom(new_node)
+            state.setdefault("customNodes", []).append(new_node)
+            save_user_state(state)
+            self._send_json({"ok": True, "node": new_node})
+            return
+
+        if route == "/api/node/delete":
+            node_id = body.get("id", "")
+            if not isinstance(node_id, str) or not node_id.strip():
+                self._send_json({"error": "missing or invalid id"}, 400)
+                return
+            node_id = node_id.strip()
+            before = len(state.get("customNodes", []))
+            state["customNodes"] = [c for c in state.get("customNodes", []) if c["id"] != node_id]
+            state["weakNodeIds"] = [w for w in state.get("weakNodeIds", []) if w != node_id]
+            state.get("nodeOverrides", {}).pop(node_id, None)
+            save_user_state(state)
+            self._send_json({"ok": True, "deleted": before - len(state["customNodes"])})
+            return
+
+        if route == "/api/hot100/toggle":
+            prob_id = body.get("id", "")
+            next_status = body.get("status", "none")
+            if not isinstance(prob_id, str) or not prob_id.strip() or len(prob_id.strip()) > 120:
+                self._send_json({"error": "missing or invalid id"}, 400)
+                return
+            if next_status not in ("none", "reviewed", "blind_ac"):
+                self._send_json({"error": "status must be 'none', 'reviewed', or 'blind_ac'"}, 400)
+                return
+            prob_id = prob_id.strip()
+            state.setdefault("hot100", {})[prob_id] = next_status
+            if next_status == "reviewed":
+                _schedule_srs(state, prob_id, 48, kind="hot100", streak=0)
+            elif next_status == "blind_ac":
+                _schedule_srs(state, prob_id, 168, kind="hot100", streak=1)
+            else:
+                state.get("srsReviews", {}).pop(prob_id, None)
+            _bump_activity(state, 1)
+            save_user_state(state)
+            self._send_json({
+                "ok": True,
+                "id": prob_id,
+                "status": next_status,
+                "srsReviews": state.get("srsReviews", {}),
+                "studyActivity": collect_real_activity_heatmap(state.get("studyActivity", {})),
+            })
+            return
+
+        if route == "/api/blindspot/toggle":
+            bs_id = body.get("id", "")
+            if not isinstance(bs_id, str) or not bs_id.strip() or len(bs_id.strip()) > 120:
+                self._send_json({"error": "missing or invalid id"}, 400)
+                return
+            bs_id = bs_id.strip()
+            resolved = set(state.get("resolvedBlindspots", []))
+            if bs_id in resolved:
+                resolved.remove(bs_id)
+            else:
+                resolved.add(bs_id)
+            state["resolvedBlindspots"] = sorted(resolved)
+            save_user_state(state)
+            self._send_json({"ok": True, "resolvedBlindspots": state["resolvedBlindspots"]})
+            return
+
+        if route == "/api/mock/save":
+            results = body.get("results")
+            if not isinstance(results, list) or not (1 <= len(results) <= 50):
+                self._send_json({"error": "results must be a non-empty list (1..50)"}, 400)
+                return
+            raw_score = body.get("score", 0)
+            raw_dur = body.get("durationSeconds", 0)
+            if isinstance(raw_score, bool) or not isinstance(raw_score, (int, float)) or not math.isfinite(raw_score):
+                self._send_json({"error": "invalid score"}, 400)
+                return
+            if isinstance(raw_dur, bool) or not isinstance(raw_dur, (int, float)) or not math.isfinite(raw_dur):
+                self._send_json({"error": "invalid durationSeconds"}, 400)
+                return
+
+            catalog = parse_master_catalog()
+            valid_ids = {n["id"] for n in catalog["nodes"]} | {c["id"] for c in state.get("customNodes", [])}
+            deduped: dict[str, str] = {}
+            for item in results:
+                if not isinstance(item, dict):
+                    self._send_json({"error": "each result item must be an object"}, 400)
+                    return
+                nid = item.get("nodeId")
+                rating = item.get("rating")
+                if not isinstance(nid, str) or not nid.strip() or len(nid.strip()) > 80 or nid.strip() not in valid_ids:
+                    self._send_json({"error": f"invalid nodeId: {nid!r}"}, 400)
+                    return
+                if rating not in ("fluent", "stumbled", "failed"):
+                    self._send_json({"error": f"invalid rating: {rating!r}"}, 400)
+                    return
+                deduped[nid.strip()] = rating
+
+            weak = set(state.get("weakNodeIds", []))
+            fluent_cnt = 0
+            stumbled_cnt = 0
+            failed_cnt = 0
+            for nid, rating in deduped.items():
+                if rating == "fluent":
+                    fluent_cnt += 1
+                    weak.discard(nid)
+                    _schedule_srs(state, nid, 168, kind="node", streak=1)
+                elif rating == "stumbled":
+                    stumbled_cnt += 1
+                    weak.add(nid)
+                    _schedule_srs(state, nid, 48, kind="node", streak=0)
+                else:
+                    failed_cnt += 1
+                    weak.add(nid)
+                    _schedule_srs(state, nid, 24, kind="node", streak=0)
+            _bump_activity(state, 3)
+
+            scope_raw = body.get("scope", "mastered")
+            scope = scope_raw.strip()[:40] if isinstance(scope_raw, str) and scope_raw.strip() else "mastered"
+            entry = {
+                "id": f"mock-{int(time.time() * 1000)}",
+                "at": time.strftime("%Y-%m-%d %H:%M"),
+                "scope": scope,
+                "score": max(0, min(100, int(round(raw_score)))),
+                "durationSeconds": max(0, min(3600, int(round(raw_dur)))),
+                "total": len(deduped),
+                "fluent": fluent_cnt,
+                "stumbled": stumbled_cnt,
+                "failed": failed_cnt,
+            }
+            state["weakNodeIds"] = sorted(weak)
+            state.setdefault("mockHistory", []).insert(0, entry)
+            state["mockHistory"] = state["mockHistory"][:30]
+            save_user_state(state)
+            self._send_json({
+                "ok": True,
+                "entry": entry,
+                "weakNodeIds": state["weakNodeIds"],
+                "mockHistory": state["mockHistory"][:20],
+                "srsReviews": state.get("srsReviews", {}),
+                "studyActivity": collect_real_activity_heatmap(state.get("studyActivity", {})),
+            })
+            return
+
+        if route == "/api/weak/remove":
+            nid = body.get("id")
+            if not isinstance(nid, str) or not nid.strip():
+                self._send_json({"error": "missing or invalid id"}, 400)
+                return
+            nid = nid.strip()
+            before = state.get("weakNodeIds", [])
+            weak = [w for w in before if w != nid]
+            removed = len(weak) < len(before)
+            if removed:
+                state["weakNodeIds"] = weak
+                save_user_state(state)
+            self._send_json({"ok": True, "removed": removed, "weakNodeIds": weak})
+            return
+
+        self._send_json({"error": "Not found"}, 404)
+
+
+def main() -> None:
+    port = int(os.environ.get("PORT", "8765"))
+    server = ThreadingHTTPServer(("0.0.0.0", port), StudyHandbookHandler)
+    print(f"IssueLens 研习手账 running at http://localhost:{port} (Desktop + Downloads PDFs synced)", flush=True)
+    try:
+        server.serve_forever()
+    except KeyboardInterrupt:
+        pass
+    finally:
+        server.server_close()
+
+
+if __name__ == "__main__":
+    main()

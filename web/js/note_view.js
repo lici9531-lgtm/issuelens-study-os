@@ -1,0 +1,1403 @@
+/**
+ * IssueLens 研习手账 V3 — Milestone 3 Cinematic Split-Screen Scrollytelling Reader
+ * Apple Editorial × Stripe Press × Brilliant.org 「图随文动」体验:
+ * - Sticky Sub-Bar with 1-Click Split-Screen ("分屏图随文动") ↔ Single-Column ("专注单栏") toggle
+ * - Left Sticky Visual Theater (46% width) morphing via scroll-spy across 5 live channels:
+ *   1) Playable 4-Step Animated Visual Stepper (13 bespoke SVG engines)
+ *   2) HD Infographics Carousel + Fullscreen Lightbox + Vector Diagram
+ *   3) Interactive ❌/✅ Red-Green Code Diff Inspector
+ *   4) Math Derivation + Clickable Line-by-Line EXPLAIN Spotlight
+ *   5) 3-Tier Interview Boss-Fight Live HUD
+ * - Right Textbook Monograph (54% width) rendering 100% of V3 deep schema:
+ *   storyIntro, intuition, realImages, deepSections, comparison, side-by-side codeDiff,
+ *   mathBox, projectAnchor, codeExample + codeOutput + interactive explainLines,
+ *   no-spoiler blindDrill, inline Lab, progressive-unlock 3-tier interviewTree,
+ *   interviewStandard, interviewQA, and persistent Feynman notepad.
+ */
+
+import { renderConceptDiagram } from "./diagrams.js";
+import { mountSingleLab, stopLabAnimations } from "./labs.js";
+import { highlightCode } from "./highlighter.js";
+import { mountStepperWidget, cleanupSteppers } from "./steppers.js";
+
+let activeScrollCleanup = null;
+
+export function cleanupNoteReader() {
+  cleanupSteppers();
+  if (typeof activeScrollCleanup === "function") {
+    activeScrollCleanup();
+    activeScrollCleanup = null;
+  }
+  const bar = document.getElementById("note-reading-progress");
+  if (bar) bar.remove();
+}
+
+function escapeHtml(s) {
+  return String(s || "")
+    .replaceAll("&", "&amp;")
+    .replaceAll("<", "&lt;")
+    .replaceAll(">", "&gt;")
+    .replaceAll('"', "&quot;")
+    .replaceAll("'", "&#39;");
+}
+
+function isSafeAssetUrl(url) {
+  const u = String(url || "").trim();
+  if (!u || /\.\.|[\s"'<>]/.test(u)) return false;
+  return /^(\/api\/asset\?path=|\.\/assets\/|assets\/)/.test(u);
+}
+
+function fmtRichText(s) {
+  const codeSpans = [];
+  let out = escapeHtml(s || "").replace(/`([^`]+)`/g, (_, code) => {
+    const token = `\u0000CODE${codeSpans.length}\u0000`;
+    codeSpans.push(`<code>${code}</code>`);
+    return token;
+  });
+  out = out.replace(/\*\*([\s\S]+?)\*\*/g, "<strong>$1</strong>");
+  out = out.replace(/\u0000CODE(\d+)\u0000/g, (_, idx) => codeSpans[Number(idx)] || "");
+  return out;
+}
+
+function renderParagraphs(text) {
+  const blocks = String(text || "")
+    .replace(/\r\n/g, "\n")
+    .split(/\n{2,}/)
+    .map((b) => b.trim())
+    .filter(Boolean);
+  if (blocks.length === 0) return "";
+  return blocks
+    .map((b) => `<p>${fmtRichText(b).replace(/\n/g, "<br/>")}</p>`)
+    .join("");
+}
+
+function resolveRealImageSrc(img) {
+  if (!img || !img.path) return "";
+  if (img.type === "desktop") {
+    return `/api/asset?path=${encodeURIComponent(img.path)}`;
+  }
+  const p = String(img.path).trim();
+  return isSafeAssetUrl(p) ? p : "";
+}
+
+function cleanSectionTitle(s) {
+  return String(s || "").replace(/`([^`]+)`/g, "$1");
+}
+
+function stripInlineMd(s) {
+  return String(s || "")
+    .replace(/\*\*([^*]+)\*\*/g, "$1")
+    .replace(/`([^`]+)`/g, "$1");
+}
+
+function cleanDiffHeading(raw, fallback) {
+  const cleaned = String(raw || "")
+    .trim()
+    .replace(/^[❌✅✕✓]\s*/, "")
+    .replace(/^(?:翻车写法|生产级写法|生产写法)[：:]\s*/, "")
+    .trim();
+  return cleaned || fallback;
+}
+
+function tagTone(tag) {
+  const t = String(tag || "").toUpperCase();
+  if (t === "OK" || t === "FAST" || t === "HIT") return "sage";
+  if (t === "WARN" || t === "WAIT") return "amber";
+  if (t === "ERR" || t === "MISS" || t === "SLOW" || t === "BUG") return "rose";
+  return "cobalt";
+}
+
+export function renderStudyNote(container, node, allNodes, actions) {
+  stopLabAnimations();
+  cleanupNoteReader();
+
+  const rich = node.rich || {};
+  const sameChapNodes = allNodes.filter((n) => n.chapterId === node.chapterId);
+  const idxInChap = sameChapNodes.findIndex((n) => n.id === node.id);
+  const prevNode = idxInChap > 0 ? sameChapNodes[idxInChap - 1] : null;
+  const nextNode = idxInChap >= 0 && idxInChap < sameChapNodes.length - 1 ? sameChapNodes[idxInChap + 1] : null;
+
+  const realImgs = (rich.realImages || [])
+    .map((img) => ({ src: resolveRealImageSrc(img), caption: img.caption || "原理图解" }))
+    .filter((img) => Boolean(img.src));
+  const hasRealImgs = realImgs.length > 0;
+  const deepSections = rich.deepSections || rich.keyPoints || [];
+  const stepper = rich.visualStepper || null;
+  const codeDiff = rich.codeDiff || null;
+  const mathBox = rich.mathBox || null;
+  const explainLines = Array.isArray(rich.explainLines) ? rich.explainLines : [];
+  const interviewTree = Array.isArray(rich.interviewTree) ? rich.interviewTree : [];
+  const interviewStd = Array.isArray(rich.interviewStandard)
+    ? rich.interviewStandard.filter(Boolean)
+    : rich.interviewStandard
+      ? [rich.interviewStandard]
+      : [];
+  const interviewQA = rich.interviewQA || [];
+  const blindDrill = rich.blindDrill || null;
+  const readingMin = rich.readingMin || Math.max(5, Math.min(18, Math.round(deepSections.length * 2.2)));
+
+  // Reader mode preference ("split" vs "focus")
+  let readerMode = localStorage.getItem("issuelens-reader-mode") === "focus" ? "focus" : "split";
+
+  // Interactive Stage Channels
+  const hasStepper = Boolean(stepper && Array.isArray(stepper.steps) && stepper.steps.length > 0);
+  const stageChannels = [];
+  if (hasStepper) stageChannels.push({ id: "stepper", label: "交互步进" });
+  stageChannels.push({ id: "media", label: hasRealImgs ? `原图 (${realImgs.length})` : "概念图解" });
+  if (codeDiff) stageChannels.push({ id: "diff", label: "红绿 Diff" });
+  if (mathBox || explainLines.length > 0) stageChannels.push({ id: "explain", label: "公式剖析" });
+  if (interviewTree.length > 0) stageChannels.push({ id: "boss", label: `${interviewTree.length}层追问` });
+
+  const pickCue = (preferred) => (stageChannels.some((c) => c.id === preferred) ? preferred : stageChannels[0]?.id || "media");
+  const hasIntroContent = Boolean((rich.storyIntro && rich.storyIntro.trim()) || (rich.intuition && rich.intuition.trim()));
+  const hasDeepContent = deepSections.length > 0 || Boolean(rich.comparison && Array.isArray(rich.comparison.headers) && Array.isArray(rich.comparison.rows));
+
+  // Quick-jump outline items (only include non-empty sections!)
+  const tocItems = [];
+  if (hasIntroContent) tocItems.push({ id: "sec-intuition", label: "痛点直觉", cue: pickCue(hasRealImgs ? "media" : "stepper") });
+  if (hasDeepContent) tocItems.push({ id: "sec-deep", label: `深度拆解 (${deepSections.length})`, cue: pickCue("stepper") });
+  if (codeDiff) tocItems.push({ id: "sec-diff", label: "红绿 Diff", cue: pickCue("stepper") });
+  if (mathBox) tocItems.push({ id: "sec-math", label: "手算推导", cue: pickCue("explain") });
+  if (rich.codeExample || explainLines.length > 0) tocItems.push({ id: "sec-code", label: "代码剖析", cue: pickCue("explain") });
+  if (blindDrill) tocItems.push({ id: "sec-drill", label: "AI 找茬", cue: pickCue("diff") });
+  if (node.labId) tocItems.push({ id: "sec-lab", label: "互动沙箱", cue: pickCue("stepper") });
+  if (interviewTree.length > 0 || interviewQA.length > 0) tocItems.push({ id: "sec-interview", label: `${interviewTree.length || 3}层追问`, cue: pickCue("boss") });
+  tocItems.push({ id: "sec-personal", label: "费曼笔记", cue: pickCue("boss") });
+
+  // Mount top reading progress bar inside body
+  const progTrack = document.createElement("div");
+  progTrack.id = "note-reading-progress";
+  progTrack.className = "reading-progress-track";
+  progTrack.innerHTML = `<div class="reading-progress-fill" id="note-reading-fill"></div>`;
+  document.body.appendChild(progTrack);
+
+  const cleanChap = String(node.chapterTitle || "").replace(/^(第\s*\d+\s*章)\s*/, "$1 ");
+
+  // Local interactive states for Left Stage & 3-Tier Boss-Fight
+  let activeChannel = stageChannels[0]?.id || "media";
+  let manualPin = false;
+  let activeMediaIdx = 0;
+  let activeDiffTab = "both"; // both | bad | good
+  let activeExplainIdx = 0;
+  let unlockedTierCount = 1; // 1 => Tier 1 visible, up to interviewTree.length; revealedAnswers stores revealed indices
+  const revealedTiers = new Set();
+
+  container.innerHTML = `
+    <!-- Sticky Calm Reading Bar -->
+    <div class="note-sticky-bar">
+      <div class="note-sticky-left">
+        <button type="button" class="note-back-btn" id="btn-note-back">← 返回知识地图</button>
+        <span class="note-crumb mono" title="${escapeHtml(`${node.week} · ${cleanChap} · ${node.code}`)}">${escapeHtml(node.week)} · ${escapeHtml(cleanChap)} · ${escapeHtml(node.code)}</span>
+      </div>
+
+      <div class="note-sticky-right">
+        <div class="layout-mode-seg" role="group" aria-label="阅读布局切换">
+          <button type="button" data-reader-mode="split" aria-pressed="${readerMode === "split" ? "true" : "false"}" class="${readerMode === "split" ? "active" : ""}">分屏图随文动</button>
+          <button type="button" data-reader-mode="focus" aria-pressed="${readerMode === "focus" ? "true" : "false"}" class="${readerMode === "focus" ? "active" : ""}">专注单栏</button>
+        </div>
+        <button type="button" class="note-attach-btn" id="btn-sticky-import" title="拖入新的 PDF / Markdown 补充到本节知识点">
+          补充资料
+        </button>
+        <div class="mastery-seg" id="note-mastery-seg" role="group" aria-label="掌握度切换">
+          <button type="button" data-st="todo" aria-pressed="${node.status === "todo" ? "true" : "false"}" class="${node.status === "todo" ? "active" : ""}">待学</button>
+          <button type="button" data-st="partial" aria-pressed="${node.status === "partial" ? "true" : "false"}" class="${node.status === "partial" ? "active" : ""}">初过 [~]</button>
+          <button type="button" data-st="mastered" aria-pressed="${node.status === "mastered" ? "true" : "false"}" class="${node.status === "mastered" ? "active" : ""}">真过关 [x]</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- CINEMATIC SPLIT-SCREEN SCROLLYTELLING SHELL (46% Left Sticky Stage | 54% Right Monograph) -->
+    <div class="scrolly-shell ${readerMode === "focus" ? "focus-mode" : ""}" id="scrolly-shell">
+      <!-- LEFT STICKY VISUAL THEATER -->
+      <aside class="scrolly-visual-stage" id="scrolly-visual-stage" aria-label="图随文动交互舞台">
+        <div class="stage-chrome-head">
+          <div class="stage-chrome-title">
+            <span class="live-pulse" style="width:8px;height:8px;"></span>
+            <span>图随文动 · 交互舞台</span>
+          </div>
+          ${
+            stageChannels.length > 1
+              ? `<button type="button" class="stage-sync-pill mono" id="btn-stage-sync" title="自动跟随右侧阅读进度切换对应视图">自动跟随中</button>`
+              : ""
+          }
+        </div>
+
+        ${
+          stageChannels.length > 1
+            ? `<div class="stage-tabs" id="stage-tabs" role="tablist" aria-label="视觉舞台频道切换">
+                ${stageChannels
+                  .map(
+                    (ch) => `
+                  <button type="button" role="tab" id="st-tab-${ch.id}" aria-controls="stage-panel-${ch.id}" aria-selected="${ch.id === activeChannel ? "true" : "false"}" tabindex="${ch.id === activeChannel ? "0" : "-1"}" class="stage-tab ${ch.id === activeChannel ? "active" : ""}" data-stage-ch="${ch.id}">
+                    ${escapeHtml(ch.label)}
+                  </button>`
+                  )
+                  .join("")}
+              </div>`
+            : ""
+        }
+
+        <div class="stage-body">
+          ${
+            stepper
+              ? `<div class="stage-panel" id="stage-panel-stepper" role="tabpanel" aria-labelledby="st-tab-stepper" ${activeChannel === "stepper" ? "" : "hidden"}>
+                   <div id="stage-stepper-slot"></div>
+                 </div>`
+              : ""
+          }
+
+          <div class="stage-panel" id="stage-panel-media" role="tabpanel" aria-labelledby="st-tab-media" ${activeChannel === "media" ? "" : "hidden"}>
+            <div id="stage-media-host"></div>
+          </div>
+
+          ${
+            codeDiff
+              ? `<div class="stage-panel" id="stage-panel-diff" role="tabpanel" aria-labelledby="st-tab-diff" ${activeChannel === "diff" ? "" : "hidden"}>
+                   <div id="stage-diff-host"></div>
+                 </div>`
+              : ""
+          }
+
+          ${
+            mathBox || explainLines.length > 0
+              ? `<div class="stage-panel" id="stage-panel-explain" role="tabpanel" aria-labelledby="st-tab-explain" ${activeChannel === "explain" ? "" : "hidden"}>
+                   <div id="stage-explain-host"></div>
+                 </div>`
+              : ""
+          }
+
+          ${
+            interviewTree.length > 0
+              ? `<div class="stage-panel" id="stage-panel-boss" role="tabpanel" aria-labelledby="st-tab-boss" ${activeChannel === "boss" ? "" : "hidden"}>
+                   <div id="stage-boss-host"></div>
+                 </div>`
+              : ""
+          }
+        </div>
+
+        <!-- Compact Section Jump Strip inside Left Theater Footer -->
+        <nav class="stage-outline-strip" aria-label="章节速跳">
+          ${tocItems
+            .map(
+              (item, idx) =>
+                `<button type="button" class="stage-toc-pill ${idx === 0 ? "active" : ""}" data-toc-target="${item.id}">${escapeHtml(item.label)}</button>`
+            )
+            .join("")}
+        </nav>
+      </aside>
+
+      <!-- RIGHT SCROLLING TEXTBOOK MONOGRAPH -->
+      <article class="scrolly-narrative anim-rise">
+        <!-- Editorial Header -->
+        <header class="note-hero" data-stage-cue="${pickCue(hasRealImgs ? "media" : "stepper")}">
+          <div class="note-meta-row">
+            <span class="meta-chip mono">${escapeHtml(node.week)} · ${escapeHtml(node.code)}</span>
+            <span class="meta-chip prio">${escapeHtml(rich.stars || node.priority)}</span>
+            <span class="meta-chip source">${escapeHtml(rich.sourceBadge || "IssueLens V3 教材精编")}</span>
+            <span class="meta-chip subtle mono">约 ${readingMin} min</span>
+          </div>
+          <h1 class="note-h1">${escapeHtml(node.title)}</h1>
+          ${
+            node.section
+              ? `<div class="note-sub-sec mono">所属小节：${escapeHtml(cleanSectionTitle(node.section))}</div>`
+              : ""
+          }
+        </header>
+
+        <!-- 1. Story Pain-Point Intro + One-Sentence Core Intuition -->
+        ${
+          hasIntroContent
+            ? `<section class="note-section" id="sec-intuition" data-stage-cue="${pickCue(hasRealImgs ? "media" : "stepper")}">
+                ${
+                  rich.storyIntro && rich.storyIntro.trim()
+                    ? `
+                  <div class="story-intro-card">
+                    <div class="story-kicker mono">SCENE · 真实工程痛点场景</div>
+                    <div class="story-text">${renderParagraphs(rich.storyIntro)}</div>
+                  </div>`
+                    : ""
+                }
+                ${
+                  rich.intuition && rich.intuition.trim()
+                    ? `
+                  <div class="intuition-box">
+                    <div class="intuition-kicker mono">MENTAL MODEL · 5 秒抓住本质直觉</div>
+                    <div class="intuition-text">${renderParagraphs(rich.intuition)}</div>
+                  </div>`
+                    : ""
+                }
+              </section>`
+            : ""
+        }
+
+        <!-- Inline Stepper Slot (automatically holds playable 4-step stepper in Focus Mode or <= 1100px mobile!) -->
+        ${stepper ? `<div class="inline-stepper-wrap" id="inline-stepper-slot"></div>` : ""}
+
+        <!-- 2. Inline HD Figures (always accessible in narrative flow & Focus/Mobile Mode) -->
+        ${
+          hasRealImgs
+            ? `
+          <section class="note-section" id="sec-diagrams" data-stage-cue="media">
+            <div class="sec-h2-row">
+              <h2 class="note-h2">高清原理图解</h2>
+              <button type="button" class="stage-cue-btn mono" data-pin-stage="media">在左侧舞台放大查看 ↗</button>
+            </div>
+            ${realImgs
+              .map(
+                (img) => `
+              <figure class="diagram-figure">
+                <img
+                  class="real-diagram-img"
+                  src="${escapeHtml(img.src)}"
+                  alt="${escapeHtml(img.caption)}"
+                  tabindex="0"
+                  role="button"
+                  aria-label="放大查看：${escapeHtml(img.caption)}"
+                  data-zoom-src="${escapeHtml(img.src)}"
+                  data-zoom-cap="${escapeHtml(img.caption)}"
+                />
+                <figcaption>${escapeHtml(img.caption)}（点击或按回车全屏放大）</figcaption>
+              </figure>`
+              )
+              .join("")}
+          </section>`
+            : ""
+        }
+
+        <!-- 3. Textbook-Grade Deep Sections + Comparison Table -->
+        ${
+          hasDeepContent
+            ? `<section class="note-section" id="sec-deep" data-stage-cue="${pickCue("stepper")}">
+                <div class="sec-h2-row">
+                  <h2 class="note-h2">教材级深度拆解</h2>
+                  ${hasStepper ? `<button type="button" class="stage-cue-btn mono" data-pin-stage="stepper">联动 4 步交互动画 ↗</button>` : ""}
+                </div>
+                ${
+                  deepSections.length > 0
+                    ? `<div class="keypoints-stack">
+                        ${deepSections
+                          .map(
+                            (sec, i) => `
+                          <div class="kp-step-card" data-step-sync="${Math.min(3, i)}">
+                            <div class="kp-step-num">${String(i + 1).padStart(2, "0")}</div>
+                            <div class="kp-step-body">
+                              <h3>${escapeHtml(sec.title)}</h3>
+                              ${renderParagraphs(sec.body)}
+                              ${
+                                Array.isArray(sec.bullets) && sec.bullets.length > 0
+                                  ? `<ul class="kp-bullets">${sec.bullets
+                                      .map((b) => `<li>${fmtRichText(b)}</li>`)
+                                      .join("")}</ul>`
+                                  : ""
+                              }
+                            </div>
+                          </div>`
+                          )
+                          .join("")}
+                      </div>`
+                    : ""
+                }
+
+                ${
+                  rich.comparison && Array.isArray(rich.comparison.headers) && Array.isArray(rich.comparison.rows)
+                    ? `
+                  <div class="compare-table-wrap">
+                    <table class="compare-table">
+                      <thead>
+                        <tr>${rich.comparison.headers.map((h) => `<th>${escapeHtml(h)}</th>`).join("")}</tr>
+                      </thead>
+                      <tbody>
+                        ${rich.comparison.rows
+                          .map((r) => `<tr>${r.map((c) => `<td>${fmtRichText(c)}</td>`).join("")}</tr>`)
+                          .join("")}
+                      </tbody>
+                    </table>
+                  </div>`
+                    : ""
+                }
+              </section>`
+            : ""
+        }
+
+        <!-- 4. Red-Green Code Diff (Complementary to Left Stepper in Split-Screen; Side-by-Side in Focus Mode) -->
+        ${
+          codeDiff
+            ? `
+          <section class="note-section" id="sec-diff" data-stage-cue="${pickCue("stepper")}" data-step-sync="3">
+            <div class="sec-h2-row">
+              <h2 class="note-h2">红绿代码对照 · 翻车 vs 生产级</h2>
+              <button type="button" class="stage-cue-btn mono" data-pin-stage="diff">切到左侧对比台 ↗</button>
+            </div>
+            <div class="diff-shell">
+              <div class="diff-shell-title">${escapeHtml(codeDiff.title || "反面写法 vs 生产级正确写法")}</div>
+              <div class="diff-grid-2">
+                <div class="diff-pane bad">
+                  <div class="diff-pane-head">
+                    <span class="diff-pill bad mono">✕ 翻车写法</span>
+                    <strong>${escapeHtml(cleanDiffHeading(codeDiff.badTitle, "常见隐患实现"))}</strong>
+                  </div>
+                  <pre class="diff-code"><code>${highlightCode(codeDiff.badCode || "", codeDiff.lang || rich.codeLang || "python")}</code></pre>
+                  ${codeDiff.badWhy ? `<div class="diff-why bad"><strong>为什么翻车：</strong>${fmtRichText(codeDiff.badWhy)}</div>` : ""}
+                </div>
+
+                <div class="diff-pane good">
+                  <div class="diff-pane-head">
+                    <span class="diff-pill good mono">✓ 生产写法</span>
+                    <strong>${escapeHtml(cleanDiffHeading(codeDiff.goodTitle, "推荐工程实现"))}</strong>
+                  </div>
+                  <pre class="diff-code"><code>${highlightCode(codeDiff.goodCode || "", codeDiff.lang || rich.codeLang || "python")}</code></pre>
+                  ${codeDiff.goodWhy ? `<div class="diff-why good"><strong>为什么稳健：</strong>${fmtRichText(codeDiff.goodWhy)}</div>` : ""}
+                </div>
+              </div>
+            </div>
+          </section>`
+            : ""
+        }
+
+        <!-- 5. Back-of-the-Envelope Math / Quantitative Derivation -->
+        ${
+          mathBox
+            ? `
+          <section class="note-section" id="sec-math" data-stage-cue="explain">
+            <div class="sec-h2-row">
+              <h2 class="note-h2">手算量化与公式推导</h2>
+              <button type="button" class="stage-cue-btn mono" data-pin-stage="explain">固定到左侧剖析台 ↗</button>
+            </div>
+            <div class="math-card">
+              <div class="math-card-title">${escapeHtml(mathBox.title || "核心量化推演")}</div>
+              ${mathBox.formula ? `<div class="math-formula mono">${escapeHtml(mathBox.formula)}</div>` : ""}
+              ${
+                Array.isArray(mathBox.steps) && mathBox.steps.length > 0
+                  ? `<ol class="math-steps">${mathBox.steps.map((st) => `<li>${fmtRichText(st)}</li>`).join("")}</ol>`
+                  : ""
+              }
+              ${mathBox.conclusion ? `<div class="math-conclusion"><strong>工程结论：</strong>${fmtRichText(mathBox.conclusion)}</div>` : ""}
+            </div>
+          </section>`
+            : ""
+        }
+
+        <!-- 6. Project Anchor in IssueLens -->
+        ${
+          rich.projectAnchor || node.sourceNote
+            ? `
+          <section class="note-section" id="sec-anchor" data-stage-cue="explain">
+            <h2 class="note-h2">在 IssueLens 项目里的真实落地</h2>
+            <div class="anchor-box">
+              ${rich.projectAnchor ? renderParagraphs(rich.projectAnchor) : ""}
+              ${
+                node.sourceNote
+                  ? `<div class="anchor-trace"><strong>实测验收留痕：</strong>${fmtRichText(node.sourceNote)}</div>`
+                  : ""
+              }
+            </div>
+          </section>`
+            : ""
+        }
+
+        <!-- 7. Syntax-Highlighted Code + Interactive Line-by-Line EXPLAIN Annotator -->
+        ${
+          rich.codeExample || explainLines.length > 0
+            ? `
+          <section class="note-section" id="sec-code" data-stage-cue="explain">
+            <h2 class="note-h2">核心代码与逐行 EXPLAIN 剖析</h2>
+            ${
+              rich.codeExample
+                ? `
+              <div class="code-card">
+                <div class="code-card-head mono">
+                  <span class="code-lang-pill">${escapeHtml((rich.codeLang || "python").toUpperCase())}</span>
+                  <button type="button" class="copy-code-btn mono" id="btn-copy-code">复制代码</button>
+                </div>
+                <pre><code id="note-code-raw">${highlightCode(rich.codeExample, rich.codeLang || "python")}</code></pre>
+              </div>`
+                : ""
+            }
+            ${
+              explainLines.length > 0
+                ? `
+              <div class="explain-card" id="inline-explain-card">
+                <div class="explain-head mono">
+                  <span>▸ 逐行交互剖析（点击任意一行查看工程解码）</span>
+                  <span>${explainLines.length} LINES</span>
+                </div>
+                <div class="explain-list">
+                  ${explainLines
+                    .map(
+                      (item, i) => `
+                    <button type="button" class="explain-row ${i === 0 ? "active" : ""}" aria-pressed="${i === 0 ? "true" : "false"}" data-exp-idx="${i}">
+                      <span class="exp-badge ${tagTone(item.tag)} mono">${escapeHtml(item.tag || "INFO")}</span>
+                      <code class="exp-line mono">${escapeHtml(item.line || "")}</code>
+                    </button>`
+                    )
+                    .join("")}
+                </div>
+                <div class="explain-detail" id="inline-explain-detail">
+                  <strong class="mono" style="color:var(--cobalt);">解码注释：</strong>
+                  <span>${fmtRichText(explainLines[0]?.note || "")}</span>
+                </div>
+              </div>`
+                : ""
+            }
+            ${
+              rich.codeOutput
+                ? `
+              <div class="code-output-box">
+                <div class="code-output-head mono">
+                  <span>▸ 实测终端输出 / EXPLAIN 完整证据</span>
+                </div>
+                <pre class="mono">${escapeHtml(rich.codeOutput)}</pre>
+              </div>`
+                : ""
+            }
+          </section>`
+            : ""
+        }
+
+        <!-- 8. No-Spoiler "给 AI 找茬" Blind Code-Review Drill -->
+        ${
+          blindDrill
+            ? `
+          <section class="note-section" id="sec-drill" data-stage-cue="diff">
+            <h2 class="note-h2">给 AI 找茬 · 无剧透盲测实战</h2>
+            <div class="drill-card">
+              <div class="drill-head">
+                <span class="drill-badge mono">BLIND CODE REVIEW</span>
+                <h3>${escapeHtml(blindDrill.title || "先独立思考 30 秒：找出下面这段设计 / 代码的隐藏坑！")}</h3>
+              </div>
+              ${
+                blindDrill.prompt || blindDrill.scenario
+                  ? `<div class="drill-scenario">${renderParagraphs(blindDrill.prompt || blindDrill.scenario)}</div>`
+                  : ""
+              }
+              ${
+                blindDrill.buggyCode
+                  ? `
+                <div class="code-card drill-code">
+                  <div class="code-card-head mono">
+                    <span>待审查代码（先独立排查隐患，再展开下方提示）</span>
+                    <span>${escapeHtml((blindDrill.lang || rich.codeLang || "python").toUpperCase())}</span>
+                  </div>
+                  <pre><code>${highlightCode(blindDrill.buggyCode, blindDrill.lang || rich.codeLang || "python")}</code></pre>
+                </div>`
+                  : ""
+              }
+              <div class="drill-disclosures">
+                ${
+                  blindDrill.gentleHint || blindDrill.hint
+                    ? `
+                  <details class="drill-hint">
+                    <summary>查看温和提示（不直接剧透答案）</summary>
+                    <div class="drill-body">${renderParagraphs(blindDrill.gentleHint || blindDrill.hint)}</div>
+                  </details>`
+                    : ""
+                }
+                ${
+                  blindDrill.solution
+                    ? `
+                  <details class="drill-answer">
+                    <summary>展开完整根因剖析与正确写法</summary>
+                    <div class="drill-body">${renderParagraphs(blindDrill.solution)}</div>
+                  </details>`
+                    : ""
+                }
+              </div>
+            </div>
+          </section>`
+            : ""
+        }
+
+        <!-- 9. Inline Embedded Interactive Lab -->
+        ${
+          node.labId
+            ? `
+          <section class="note-section" id="sec-lab" data-stage-cue="stepper">
+            <h2 class="note-h2">动手验证：配套交互原理实验</h2>
+            <div class="lab-shell" id="inline-lab-host"></div>
+          </section>`
+            : ""
+        }
+
+        <!-- 10. 3-Tier Interview Boss-Fight Tree + Standard Script + Active Recall Q&A -->
+        ${
+          interviewTree.length > 0 || interviewStd.length > 0 || interviewQA.length > 0
+            ? `
+          <section class="note-section" id="sec-interview" data-stage-cue="boss">
+            <div class="sec-h2-row">
+              <h2 class="note-h2">面试官 3 层连环追问树</h2>
+              ${
+                interviewTree.length > 0
+                  ? `<div style="display:flex;gap:8px;flex-wrap:wrap;">
+                       <button type="button" class="pill-action" id="btn-boss-inline-mock">本章 3 分钟抽考 →</button>
+                       <button type="button" class="stage-cue-btn mono" id="btn-boss-expand-all">一键展开全部 ${interviewTree.length} 层</button>
+                       <button type="button" class="stage-cue-btn mono" id="btn-boss-reset">重置盲答</button>
+                     </div>`
+                  : ""
+              }
+            </div>
+
+            ${interviewTree.length > 0 ? `<div class="boss-tree-stack" id="boss-tree-host"></div>` : ""}
+
+            ${
+              interviewStd.length > 0
+                ? `
+              <div class="interview-std-box">
+                <div class="interview-std-head">
+                  <span class="mono">★ 面试标准两句话（脱稿背诵级）</span>
+                  <button type="button" class="pill-action" id="btn-copy-std">复制话术</button>
+                </div>
+                <ol class="interview-std-list">
+                  ${interviewStd.map((line) => `<li>${fmtRichText(line)}</li>`).join("")}
+                </ol>
+              </div>`
+                : ""
+            }
+            ${
+              interviewQA.length > 0
+                ? `
+              <div class="qa-stack">
+                ${interviewQA
+                  .map(
+                    (qa) => `
+                  <details class="qa-card">
+                    <summary>${fmtRichText(qa.q)}</summary>
+                    <div class="qa-body">${renderParagraphs(qa.a)}</div>
+                  </details>`
+                  )
+                  .join("")}
+              </div>`
+                : ""
+            }
+          </section>`
+            : ""
+        }
+
+        <!-- 11. Personal Feynman Notes Studio (Markdown Preview + Ctrl+V Screenshot Paste!) -->
+        <section class="note-section" id="sec-personal" data-stage-cue="boss">
+          <div class="sec-h2-row">
+            <h2 class="note-h2">我的费曼复述与私人笔记</h2>
+            <div class="feynman-mode-seg" role="group" aria-label="费曼笔记视图切换">
+              <button type="button" class="active" data-fn-mode="edit" aria-pressed="true">编辑（支持 Ctrl+V 贴图）</button>
+              <button type="button" data-fn-mode="preview" aria-pressed="false">Markdown 预览</button>
+            </div>
+          </div>
+          <div class="notepad-card">
+            <div id="feynman-edit-pane">
+              <label class="field">
+                <span class="field-lbl">用自己的话复述要点 / 直接 <code>Ctrl+V</code> 粘贴截图（持久保存在本地，绝不覆盖桌面原文件）</span>
+                <textarea id="note-personal-text" rows="5" placeholder="写下你自己的类比、Markdown 要点，或直接 Ctrl+V 粘贴一张架构/终端截图...">${escapeHtml(
+                  node.userNote || ""
+                )}</textarea>
+              </label>
+              <label class="field" style="margin-top:12px;">
+                <span class="field-lbl">我的补充代码 / 排障命令（可选）</span>
+                <textarea id="note-personal-code" class="mono" rows="3" placeholder="粘贴你在终端实测跑出的关键命令或验证代码...">${escapeHtml(
+                  node.codeSnippet || ""
+                )}</textarea>
+              </label>
+            </div>
+            <div id="feynman-preview-pane" class="feynman-preview" hidden></div>
+            <input type="file" id="feynman-img-input" accept="image/png,image/jpeg,image/webp,image/gif" hidden />
+            <div class="notepad-actions">
+              <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+                <button type="button" class="btn-solid" id="btn-save-personal">保存笔记</button>
+                <button type="button" class="btn-outline" id="btn-insert-img" style="padding:9px 14px;font-size:12.5px;">插入本地截图</button>
+                <span class="dirty-badge mono" id="notepad-dirty" hidden>● 未保存草稿</span>
+              </div>
+              <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+                <button type="button" class="btn-outline" id="btn-attach-more" style="padding:9px 14px;font-size:12.5px;">导入 PDF / MD</button>
+                ${node.isCustom ? `<button type="button" class="btn-danger-ghost" id="btn-delete-custom">删除自建笔记</button>` : ""}
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <!-- Prev / Next Pager -->
+        <nav class="note-pager" aria-label="上下篇切换">
+          ${
+            prevNode
+              ? `<button type="button" class="pager-card" data-jump="${escapeHtml(prevNode.id)}">
+                  <span class="mono">← 上一篇 · ${escapeHtml(prevNode.code)}</span>
+                  <strong>${escapeHtml(prevNode.title)}</strong>
+                </button>`
+              : `<div></div>`
+          }
+          ${
+            nextNode
+              ? `<button type="button" class="pager-card next" data-jump="${escapeHtml(nextNode.id)}">
+                  <span class="mono">下一篇 · ${escapeHtml(nextNode.code)} →</span>
+                  <strong>${escapeHtml(nextNode.title)}</strong>
+                </button>`
+              : `<div></div>`
+          }
+        </nav>
+      </article>
+    </div>
+  `;
+
+  /* ==================== Single Stepper DOM Node Mounted & Placed Cleanly ==================== */
+  let stepperNode = null;
+  let stepperCtrl = null;
+  if (stepper) {
+    stepperNode = document.createElement("div");
+    stepperNode.className = "stepper-live-root";
+    stepperCtrl = mountStepperWidget(stepperNode, stepper);
+  }
+
+  const placeStepperNode = () => {
+    if (!stepperNode) return;
+    const isNarrow = window.matchMedia("(max-width: 1100px)").matches;
+    const useInline = readerMode === "focus" || isNarrow;
+    const targetSlot = container.querySelector(useInline ? "#inline-stepper-slot" : "#stage-stepper-slot");
+    if (targetSlot && stepperNode.parentElement !== targetSlot) {
+      targetSlot.appendChild(stepperNode);
+    }
+  };
+  placeStepperNode();
+
+  /* ==================== Stage Panel Renderers ==================== */
+  const renderStageMedia = () => {
+    const host = container.querySelector("#stage-media-host");
+    if (!host) return;
+    if (!hasRealImgs) {
+      host.innerHTML = `
+        <div class="stage-media-card">
+          <div class="stage-subhead mono">VECTOR CONCEPT ARCHITECTURE</div>
+          <div class="stage-svg-box">${renderConceptDiagram(rich.svgDiagram)}</div>
+        </div>`;
+      return;
+    }
+    const curImg = realImgs[activeMediaIdx] || realImgs[0];
+    host.innerHTML = `
+      <div class="stage-media-card">
+        <div class="stage-subhead mono">
+          <span>高清原理图 · ${activeMediaIdx + 1} / ${realImgs.length}</span>
+          <button type="button" class="stage-mini-btn" id="stage-zoom-cur">全屏放大 ↗</button>
+        </div>
+        <div class="stage-img-frame">
+          <img src="${escapeHtml(curImg.src)}" alt="${escapeHtml(curImg.caption)}" data-zoom-src="${escapeHtml(curImg.src)}" data-zoom-cap="${escapeHtml(curImg.caption)}" />
+        </div>
+        <p class="stage-img-cap">${escapeHtml(curImg.caption)}</p>
+        ${
+          realImgs.length > 1
+            ? `<div class="stage-thumb-strip">
+                ${realImgs
+                  .map(
+                    (img, i) => `
+                  <button type="button" class="stage-thumb ${i === activeMediaIdx ? "active" : ""}" data-media-idx="${i}" title="${escapeHtml(img.caption)}">
+                    <img src="${escapeHtml(img.src)}" alt="" />
+                  </button>`
+                  )
+                  .join("")}
+               </div>`
+            : ""
+        }
+        ${
+          rich.svgDiagram
+            ? `<details class="stage-svg-details">
+                 <summary class="mono">展开配套矢量概念简图</summary>
+                 <div class="stage-svg-box" style="margin-top:10px;">${renderConceptDiagram(rich.svgDiagram)}</div>
+               </details>`
+            : ""
+        }
+      </div>`;
+
+    host.querySelector("#stage-zoom-cur")?.addEventListener("click", () => actions.openLightbox(curImg.src, curImg.caption));
+    host.querySelector(".stage-img-frame img")?.addEventListener("click", () => actions.openLightbox(curImg.src, curImg.caption));
+    host.querySelectorAll("[data-media-idx]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        activeMediaIdx = Number(btn.dataset.mediaIdx);
+        renderStageMedia();
+        host.querySelector(`[data-media-idx="${activeMediaIdx}"]`)?.focus({ preventScroll: true });
+      });
+    });
+  };
+
+  const renderStageDiff = () => {
+    const host = container.querySelector("#stage-diff-host");
+    if (!host || !codeDiff) return;
+    const focusAttr = host.contains(document.activeElement) ? document.activeElement.getAttribute("data-df-tab") : null;
+    const lang = codeDiff.lang || rich.codeLang || "python";
+    host.innerHTML = `
+      <div class="stage-diff-card">
+        <div class="stage-subhead mono">
+          <span>红绿代码对照台</span>
+          <div class="stage-seg">
+            <button type="button" aria-pressed="${activeDiffTab === "both" ? "true" : "false"}" class="${activeDiffTab === "both" ? "active" : ""}" data-df-tab="both">对照</button>
+            <button type="button" aria-pressed="${activeDiffTab === "bad" ? "true" : "false"}" class="${activeDiffTab === "bad" ? "active" : ""}" data-df-tab="bad">✕ 翻车</button>
+            <button type="button" aria-pressed="${activeDiffTab === "good" ? "true" : "false"}" class="${activeDiffTab === "good" ? "active" : ""}" data-df-tab="good">✓ 生产</button>
+          </div>
+        </div>
+        <div class="stage-diff-title">${escapeHtml(codeDiff.title || "")}</div>
+        ${
+          activeDiffTab !== "good"
+            ? `<div class="stage-diff-block bad">
+                 <div class="stage-diff-lbl mono">✕ ${escapeHtml(cleanDiffHeading(codeDiff.badTitle, "翻车写法"))}</div>
+                 <pre><code>${highlightCode(codeDiff.badCode || "", lang)}</code></pre>
+                 ${codeDiff.badWhy ? `<p class="stage-diff-why">${fmtRichText(codeDiff.badWhy)}</p>` : ""}
+               </div>`
+            : ""
+        }
+        ${
+          activeDiffTab !== "bad"
+            ? `<div class="stage-diff-block good">
+                 <div class="stage-diff-lbl mono">✓ ${escapeHtml(cleanDiffHeading(codeDiff.goodTitle, "生产级写法"))}</div>
+                 <pre><code>${highlightCode(codeDiff.goodCode || "", lang)}</code></pre>
+                 ${codeDiff.goodWhy ? `<p class="stage-diff-why">${fmtRichText(codeDiff.goodWhy)}</p>` : ""}
+               </div>`
+            : ""
+        }
+      </div>`;
+
+    host.querySelectorAll("[data-df-tab]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        activeDiffTab = btn.dataset.dfTab;
+        renderStageDiff();
+      });
+    });
+    if (focusAttr) host.querySelector(`[data-df-tab="${focusAttr}"]`)?.focus({ preventScroll: true });
+  };
+
+  const renderStageExplain = () => {
+    const host = container.querySelector("#stage-explain-host");
+    if (!host) return;
+    const curLine = explainLines[activeExplainIdx] || explainLines[0];
+    host.innerHTML = `
+      <div class="stage-explain-card">
+        ${
+          mathBox
+            ? `<div class="stage-math-mini">
+                 <div class="stage-subhead mono">BACK-OF-THE-ENVELOPE FORMULA</div>
+                 ${mathBox.formula ? `<div class="stage-formula mono">${escapeHtml(mathBox.formula)}</div>` : ""}
+                 ${
+                   Array.isArray(mathBox.steps) && mathBox.steps.length > 0
+                     ? `<ol class="math-steps" style="margin:8px 0 6px;font-size:12px;gap:5px;">${mathBox.steps
+                         .slice(0, curLine ? 2 : 3)
+                         .map((st) => `<li>${fmtRichText(st)}</li>`)
+                         .join("")}</ol>`
+                     : ""
+                 }
+                 ${mathBox.conclusion ? `<p class="stage-math-note">${fmtRichText(mathBox.conclusion)}</p>` : ""}
+               </div>`
+            : ""
+        }
+        ${
+          curLine
+            ? `<div class="stage-exp-block">
+                 <div class="stage-subhead mono">
+                   <span>当前高亮 EXPLAIN 第 ${activeExplainIdx + 1}/${explainLines.length} 行</span>
+                   <span class="exp-badge ${tagTone(curLine.tag)} mono">${escapeHtml(curLine.tag || "INFO")}</span>
+                 </div>
+                 <div class="stage-exp-callout">
+                   <strong class="mono">${escapeHtml(curLine.line || "")}</strong>
+                   <div style="margin-top:6px;">${fmtRichText(curLine.note || "")}</div>
+                 </div>
+               </div>`
+            : ""
+        }
+      </div>`;
+  };
+
+  const renderBossTreeAndHud = () => {
+    const treeHost = container.querySelector("#boss-tree-host");
+    const hudHost = container.querySelector("#stage-boss-host");
+    const totalTiers = interviewTree.length;
+
+    if (treeHost && totalTiers > 0) {
+      treeHost.innerHTML = interviewTree
+        .map((item, idx) => {
+          const isUnlocked = idx < unlockedTierCount;
+          const isRevealed = revealedTiers.has(idx);
+          const tierNum = idx + 1;
+          const tone = idx === 0 ? "sage" : idx === 1 ? "cobalt" : "violet";
+          return `
+          <div class="boss-tier-card ${isUnlocked ? "unlocked" : "locked"} ${isRevealed ? "cleared" : ""}" id="boss-tier-${idx}">
+            <div class="boss-tier-top">
+              <span class="boss-tier-badge ${tone} mono">TIER 0${tierNum} · ${escapeHtml(item.tier || `第 ${tierNum} 层追问`)}</span>
+              <span class="mono boss-tier-state">${isRevealed ? "✓ 已解锁解析" : isUnlocked ? "● 当前回合" : "🔒 解锁前一层后开启"}</span>
+            </div>
+            ${
+              isUnlocked
+                ? `
+              <h3 class="boss-q">${fmtRichText(item.q || "")}</h3>
+              ${
+                isRevealed
+                  ? `
+                ${
+                  Array.isArray(item.keyPoints) && item.keyPoints.length > 0
+                    ? `<div class="boss-kp-row">${item.keyPoints.map((kp) => `<span class="boss-kp-chip">${escapeHtml(kp)}</span>`).join("")}</div>`
+                    : ""
+                }
+                <div class="boss-answer">${renderParagraphs(item.a || "")}</div>
+              `
+                  : `
+                <div class="boss-action-row">
+                  <span class="boss-hint-txt">先试着脱稿口述 20 秒，再核对面试官采分点：</span>
+                  <button type="button" class="btn-solid boss-reveal-btn" data-reveal-tier="${idx}">
+                    ${idx < totalTiers - 1 ? `核对解析 · 解锁第 ${tierNum + 1} 层追问 →` : "核对三面终极解析 ✓"}
+                  </button>
+                </div>`
+              }`
+                : `<p class="boss-locked-msg">完成上一层追问口述并点击核对解析后，面试官将抛出本层深挖题。</p>`
+            }
+          </div>`;
+        })
+        .join("");
+
+      treeHost.querySelectorAll("[data-reveal-tier]").forEach((btn) => {
+        btn.addEventListener("click", () => {
+          const idx = Number(btn.dataset.revealTier);
+          revealedTiers.add(idx);
+          if (idx + 2 > unlockedTierCount) unlockedTierCount = Math.min(totalTiers, idx + 2);
+          renderBossTreeAndHud();
+        });
+      });
+    }
+
+    if (hudHost && totalTiers > 0) {
+      const cleared = revealedTiers.size;
+      const pct = Math.round((cleared / totalTiers) * 100);
+      hudHost.innerHTML = `
+        <div class="stage-boss-card">
+          <div class="stage-subhead mono">
+            <span>${totalTiers} 层连环追问进度</span>
+            <span style="color:var(--sage);">${cleared} / ${totalTiers} 已通关</span>
+          </div>
+          <div class="progress-bar" style="margin:8px 0 14px;">
+            <div class="pb-mastered" style="width:${pct}%;"></div>
+          </div>
+          <div class="stage-boss-list">
+            ${interviewTree
+              .map((item, idx) => {
+                const isRevealed = revealedTiers.has(idx);
+                const isUnlocked = idx < unlockedTierCount;
+                const cleanQ = stripInlineMd(item.q || "");
+                const preview = isUnlocked
+                  ? `${cleanQ.slice(0, 32)}${cleanQ.length > 32 ? "…" : ""}`
+                  : "完成上一层追问后解锁本层深挖题";
+                return `
+                <button type="button" class="stage-boss-row ${isRevealed ? "cleared" : isUnlocked ? "active" : "locked"}" data-jump-tier="${idx}">
+                  <span class="mono">0${idx + 1}</span>
+                  <span class="sbr-body">
+                    <strong>${escapeHtml(item.tier || `第 ${idx + 1} 层`)}</strong>
+                    <small>${escapeHtml(preview)}</small>
+                  </span>
+                  <span class="mono">${isRevealed ? "✓" : isUnlocked ? "→" : "🔒"}</span>
+                </button>`;
+              })
+              .join("")}
+          </div>
+          <button type="button" class="btn-outline" style="width:100%;margin-top:14px;font-size:12.5px;" id="stage-go-mock">进入 3 分钟模拟面试官抽考 →</button>
+        </div>`;
+
+      hudHost.querySelectorAll("[data-jump-tier]").forEach((btn) => {
+        btn.addEventListener("click", () => {
+          const el = container.querySelector(`#boss-tier-${btn.dataset.jumpTier}`);
+          el?.scrollIntoView({ behavior: "smooth", block: "center" });
+        });
+      });
+      hudHost.querySelector("#stage-go-mock")?.addEventListener("click", () => actions.startMockForNode(node.id));
+    }
+  };
+
+  renderStageMedia();
+  renderStageDiff();
+  renderStageExplain();
+  renderBossTreeAndHud();
+
+  /* ==================== Stage Channel Switching & Scroll-Spy ("图随文动") ==================== */
+  const stageTabs = Array.from(container.querySelectorAll("[data-stage-ch]"));
+  const syncPill = container.querySelector("#btn-stage-sync");
+
+  const updateSyncBadge = () => {
+    if (!syncPill) return;
+    if (manualPin) {
+      syncPill.textContent = "已锁定 · 恢复跟随";
+      syncPill.classList.add("pinned");
+    } else {
+      syncPill.textContent = "自动跟随中";
+      syncPill.classList.remove("pinned");
+    }
+  };
+
+  const setActiveChannel = (chId, isManual = false) => {
+    if (!stageChannels.some((c) => c.id === chId)) return;
+    activeChannel = chId;
+    if (isManual) manualPin = true;
+    updateSyncBadge();
+
+    stageTabs.forEach((btn) => {
+      const act = btn.dataset.stageCh === chId;
+      btn.classList.toggle("active", act);
+      btn.setAttribute("aria-selected", act ? "true" : "false");
+      btn.setAttribute("tabindex", act ? "0" : "-1");
+    });
+
+    stageChannels.forEach((c) => {
+      const panel = container.querySelector(`#stage-panel-${c.id}`);
+      if (panel) panel.hidden = c.id !== chId;
+    });
+  };
+
+  stageTabs.forEach((btn, idx) => {
+    btn.addEventListener("click", () => setActiveChannel(btn.dataset.stageCh, true));
+    btn.addEventListener("keydown", (e) => {
+      let next = -1;
+      if (e.key === "ArrowRight") next = (idx + 1) % stageTabs.length;
+      else if (e.key === "ArrowLeft") next = (idx - 1 + stageTabs.length) % stageTabs.length;
+      else if (e.key === "Home") next = 0;
+      else if (e.key === "End") next = stageTabs.length - 1;
+      if (next >= 0) {
+        e.preventDefault();
+        stageTabs[next].focus();
+        setActiveChannel(stageTabs[next].dataset.stageCh, true);
+      }
+    });
+  });
+
+  syncPill?.addEventListener("click", () => {
+    manualPin = false;
+    updateSyncBadge();
+    onScroll();
+  });
+
+  container.querySelectorAll("[data-pin-stage]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      if (readerMode === "focus") {
+        setReaderMode("split");
+      }
+      setActiveChannel(btn.dataset.pinStage, true);
+    });
+  });
+
+  /* ==================== Layout Mode Toggle (Split-Screen ↔ Focus Single-Column) ==================== */
+  const scrollyShell = container.querySelector("#scrolly-shell");
+  const modeBtns = Array.from(container.querySelectorAll("[data-reader-mode]"));
+  const setReaderMode = (nextMode) => {
+    readerMode = nextMode === "focus" ? "focus" : "split";
+    localStorage.setItem("issuelens-reader-mode", readerMode);
+    scrollyShell?.classList.toggle("focus-mode", readerMode === "focus");
+    modeBtns.forEach((b) => {
+      const act = b.dataset.readerMode === readerMode;
+      b.classList.toggle("active", act);
+      b.setAttribute("aria-pressed", act ? "true" : "false");
+    });
+    placeStepperNode();
+  };
+  modeBtns.forEach((btn) => btn.addEventListener("click", () => setReaderMode(btn.dataset.readerMode)));
+
+  /* ==================== Inline Explain Sync & Boss Tree Bulk Controls ==================== */
+  const inlineExpRows = Array.from(container.querySelectorAll("[data-exp-idx]"));
+  const inlineExpDetail = container.querySelector("#inline-explain-detail");
+  const syncInlineExplain = () => {
+    inlineExpRows.forEach((r) => {
+      const act = Number(r.dataset.expIdx) === activeExplainIdx;
+      r.classList.toggle("active", act);
+      r.setAttribute("aria-pressed", act ? "true" : "false");
+    });
+    if (inlineExpDetail && explainLines[activeExplainIdx]) {
+      inlineExpDetail.innerHTML = `<strong class="mono" style="color:var(--cobalt);">解码注释：</strong><span>${fmtRichText(
+        explainLines[activeExplainIdx].note || ""
+      )}</span>`;
+    }
+  };
+  inlineExpRows.forEach((row) => {
+    row.addEventListener("click", () => {
+      activeExplainIdx = Number(row.dataset.expIdx);
+      syncInlineExplain();
+      renderStageExplain();
+    });
+  });
+
+  container.querySelector("#btn-boss-inline-mock")?.addEventListener("click", () => actions.startMockForNode(node.id));
+  container.querySelector("#btn-boss-expand-all")?.addEventListener("click", () => {
+    unlockedTierCount = interviewTree.length;
+    interviewTree.forEach((_, i) => revealedTiers.add(i));
+    renderBossTreeAndHud();
+  });
+  container.querySelector("#btn-boss-reset")?.addEventListener("click", () => {
+    unlockedTierCount = 1;
+    revealedTiers.clear();
+    renderBossTreeAndHud();
+  });
+
+  /* ==================== Standard Note Interactions ==================== */
+  container.querySelector("#btn-note-back").addEventListener("click", () => actions.backToChapter(node.chapterId));
+  container.querySelector("#btn-sticky-import")?.addEventListener("click", () => actions.openImportModal({ targetNodeId: node.id }));
+  container.querySelector("#btn-attach-more")?.addEventListener("click", () => actions.openImportModal({ targetNodeId: node.id }));
+
+  const segBtns = container.querySelectorAll("#note-mastery-seg button");
+  segBtns.forEach((btn) => {
+    btn.addEventListener("click", async () => {
+      const ok = await actions.setStatus(node.id, btn.dataset.st);
+      if (ok) {
+        segBtns.forEach((b) => {
+          const active = b.dataset.st === btn.dataset.st;
+          b.classList.toggle("active", active);
+          b.setAttribute("aria-pressed", active ? "true" : "false");
+        });
+      }
+    });
+  });
+
+  // Lightbox Zoom
+  container.querySelectorAll("[data-zoom-src]").forEach((img) => {
+    const open = () => actions.openLightbox(img.dataset.zoomSrc, img.dataset.zoomCap);
+    img.addEventListener("click", open);
+    img.addEventListener("keydown", (e) => {
+      if (e.key === "Enter" || e.key === " ") { e.preventDefault(); open(); }
+    });
+  });
+
+  // Safe Copy Buttons
+  container.querySelector("#btn-copy-code")?.addEventListener("click", async (e) => {
+    const btn = e.currentTarget;
+    try {
+      await navigator.clipboard.writeText(rich.codeExample || "");
+      btn.textContent = "✓ 已复制";
+      setTimeout(() => { btn.textContent = "复制代码"; }, 1600);
+    } catch {
+      btn.textContent = "请手动复制";
+    }
+  });
+
+  container.querySelector("#btn-copy-std")?.addEventListener("click", async (e) => {
+    const btn = e.currentTarget;
+    try {
+      await navigator.clipboard.writeText(interviewStd.join("\n"));
+      btn.textContent = "✓ 已复制";
+      setTimeout(() => { btn.textContent = "复制话术"; }, 1600);
+    } catch {
+      btn.textContent = "请手动复制";
+    }
+  });
+
+  // Inline Interactive Lab
+  if (node.labId) {
+    const labHost = container.querySelector("#inline-lab-host");
+    if (labHost) mountSingleLab(node.labId, labHost);
+  }
+
+  // Personal Feynman Notepad + Ctrl+V Screenshot Paste + Live Markdown Preview + Dirty Indicator
+  const noteInput = container.querySelector("#note-personal-text");
+  const codeInput = container.querySelector("#note-personal-code");
+  const dirtyBadge = container.querySelector("#notepad-dirty");
+  const editPane = container.querySelector("#feynman-edit-pane");
+  const previewPane = container.querySelector("#feynman-preview-pane");
+  const imgFileInput = container.querySelector("#feynman-img-input");
+
+  const checkDirty = () => {
+    if (!dirtyBadge) return;
+    const isDirty = noteInput.value !== (node.userNote || "") || codeInput.value !== (node.codeSnippet || "");
+    dirtyBadge.hidden = !isDirty;
+  };
+  noteInput?.addEventListener("input", checkDirty);
+  codeInput?.addEventListener("input", checkDirty);
+
+  const renderFeynmanPreview = () => {
+    if (!previewPane) return;
+    const rawText = (noteInput?.value || "").trim();
+    const rawCode = (codeInput?.value || "").trim();
+    if (!rawText && !rawCode) {
+      previewPane.innerHTML = `<div style="color:var(--ink-muted);text-align:center;padding:24px;">还没有个人复述内容，切回「编辑」输入文字或按 <code>Ctrl+V</code> 粘贴截图即可实时渲染。</div>`;
+      return;
+    }
+    const htmlBlocks = rawText
+      .replace(/\r\n/g, "\n")
+      .split(/\n{2,}/)
+      .map((blk) => {
+        const t = blk.trim();
+        if (!t) return "";
+        const figs = [];
+        const tokenized = t.replace(/!\[([^\]]*)\]\(([^)]+)\)/g, (_, alt, url) => {
+          const cleanUrl = String(url || "").trim();
+          if (!isSafeAssetUrl(cleanUrl)) return alt || "";
+          const safe = escapeHtml(cleanUrl);
+          const safeAlt = escapeHtml(alt || "费曼笔记截图");
+          const idx = figs.length;
+          figs.push(
+            `<figure class="feynman-fig"><img src="${safe}" alt="${safeAlt}" data-zoom-src="${safe}" data-zoom-cap="${safeAlt}" /><figcaption>${safeAlt}</figcaption></figure>`
+          );
+          return `\u0000FIG${idx}\u0000`;
+        });
+        const restoreFigs = (html) => html.replace(/\u0000FIG(\d+)\u0000/g, (_, idx) => figs[Number(idx)] || "");
+        if (/^\u0000FIG\d+\u0000$/.test(tokenized.trim())) {
+          return restoreFigs(tokenized.trim());
+        }
+        if (tokenized.startsWith("- ") || tokenized.startsWith("* ")) {
+          const items = tokenized
+            .split("\n")
+            .map((l) => l.replace(/^[-*]\s+/, "").trim())
+            .filter(Boolean);
+          return `<ul class="kp-bullets">${items.map((it) => `<li>${restoreFigs(fmtRichText(it))}</li>`).join("")}</ul>`;
+        }
+        return `<p>${restoreFigs(fmtRichText(tokenized).replace(/\n/g, "<br/>"))}</p>`;
+      })
+      .join("");
+
+    const codeHtml = rawCode
+      ? `<div class="code-card" style="margin-top:14px;"><div class="code-card-head mono"><span>我的补充代码 / 排障命令</span></div><pre><code>${highlightCode(
+          rawCode,
+          rich.codeLang || "python"
+        )}</code></pre></div>`
+      : "";
+    previewPane.innerHTML = `${htmlBlocks}${codeHtml}`;
+    previewPane.querySelectorAll("[data-zoom-src]").forEach((img) => {
+      img.addEventListener("click", () => actions.openLightbox(img.dataset.zoomSrc, img.dataset.zoomCap));
+    });
+  };
+
+  const fnModeBtns = Array.from(container.querySelectorAll("[data-fn-mode]"));
+  fnModeBtns.forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const isPrev = btn.dataset.fnMode === "preview";
+      fnModeBtns.forEach((b) => {
+        const act = b === btn;
+        b.classList.toggle("active", act);
+        b.setAttribute("aria-pressed", act ? "true" : "false");
+      });
+      if (editPane) editPane.hidden = isPrev;
+      if (previewPane) {
+        previewPane.hidden = !isPrev;
+        if (isPrev) renderFeynmanPreview();
+      }
+    });
+  });
+
+  const uploadAndInsertImage = async (file) => {
+    if (!file || !actions.pasteImage) return;
+    if (file.size > 8 * 1024 * 1024) {
+      actions.toast("图片超过 8MB 上限，请压缩后再粘贴");
+      return;
+    }
+    actions.toast("正在上传截图到本地素材库...");
+    try {
+      const dataUrl = await new Promise((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onload = () => resolve(String(reader.result || ""));
+        reader.onerror = () => reject(new Error("读取图片失败"));
+        reader.readAsDataURL(file);
+      });
+      const url = await actions.pasteImage(dataUrl);
+      const mdImg = `\n\n![笔记截图](${url})\n`;
+      if (noteInput) {
+        const start = noteInput.selectionStart ?? noteInput.value.length;
+        const end = noteInput.selectionEnd ?? noteInput.value.length;
+        noteInput.value = noteInput.value.slice(0, start) + mdImg + noteInput.value.slice(end);
+        checkDirty();
+      }
+      actions.toast("✓ 截图已插入笔记，点「保存笔记」持久留存");
+    } catch (err) {
+      actions.toast(`贴图失败：${err.message || "请重试"}`);
+    }
+  };
+
+  noteInput?.addEventListener("paste", (e) => {
+    const items = e.clipboardData?.items;
+    if (!items) return;
+    for (const item of items) {
+      if (item.type && item.type.startsWith("image/")) {
+        const file = item.getAsFile();
+        if (file) {
+          e.preventDefault();
+          uploadAndInsertImage(file);
+          return;
+        }
+      }
+    }
+  });
+  container.querySelector("#btn-insert-img")?.addEventListener("click", () => imgFileInput?.click());
+  imgFileInput?.addEventListener("change", () => {
+    const f = imgFileInput.files?.[0];
+    if (f) uploadAndInsertImage(f);
+    imgFileInput.value = "";
+  });
+
+  container.querySelector("#btn-save-personal")?.addEventListener("click", async () => {
+    const ok = await actions.saveUserNote(node.id, noteInput.value, codeInput.value);
+    if (ok && dirtyBadge) dirtyBadge.hidden = true;
+  });
+
+  container.querySelector("#btn-delete-custom")?.addEventListener("click", () => actions.deleteCustomNode(node.id));
+
+  // Prev / Next Pager
+  container.querySelectorAll("[data-jump]").forEach((btn) => {
+    btn.addEventListener("click", () => actions.openNote(btn.dataset.jump));
+  });
+
+  // Outline Quick-Jump Pills
+  const tocBtns = Array.from(container.querySelectorAll("[data-toc-target]"));
+  tocBtns.forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const target = container.querySelector(`#${btn.dataset.tocTarget}`);
+      if (target) target.scrollIntoView({ behavior: "smooth", block: "start" });
+    });
+  });
+
+  /* ==================== Window Scroll Progress + Scrollytelling Cue Spy ==================== */
+  const fillEl = document.getElementById("note-reading-fill");
+  const sectionEls = tocItems.map((t) => ({ ...t, el: container.querySelector(`#${t.id}`) })).filter((x) => x.el);
+  const cueEls = Array.from(container.querySelectorAll("[data-stage-cue]"));
+  const stepCardEls = Array.from(container.querySelectorAll("[data-step-sync]"));
+
+  const onScroll = () => {
+    const doc = document.documentElement;
+    const maxScroll = Math.max(1, doc.scrollHeight - window.innerHeight);
+    const pct = Math.max(0, Math.min(100, (window.scrollY / maxScroll) * 100));
+    if (fillEl) fillEl.style.width = `${pct.toFixed(1)}%`;
+
+    // Active outline pill
+    let activeTocId = sectionEls[0]?.id;
+    for (const item of sectionEls) {
+      if (item.el.getBoundingClientRect().top <= 200) activeTocId = item.id;
+    }
+    tocBtns.forEach((b) => b.classList.toggle("active", b.dataset.tocTarget === activeTocId));
+
+    // Scrollytelling: morph Left Sticky Stage + Paragraph-Driven Stepper Frame Sync!
+    if (!manualPin && readerMode === "split") {
+      let desiredCue = cueEls[0]?.dataset.stageCue || activeChannel;
+      for (const el of cueEls) {
+        if (el.getBoundingClientRect().top <= 260) {
+          desiredCue = el.dataset.stageCue || desiredCue;
+        }
+      }
+      if (desiredCue && desiredCue !== activeChannel && stageChannels.some((c) => c.id === desiredCue)) {
+        setActiveChannel(desiredCue, false);
+      }
+
+      // Paragraph-level stepper frame progression inside #sec-deep -> #sec-diff (skipped during autoplay)!
+      if (activeChannel === "stepper" && stepperCtrl && !stepperCtrl.isPlaying?.() && stepCardEls.length > 0) {
+        let desiredStep = -1;
+        for (const card of stepCardEls) {
+          const rect = card.getBoundingClientRect();
+          if (rect.top <= 310 && rect.bottom >= 140) {
+            desiredStep = Number(card.dataset.stepSync);
+          }
+        }
+        if (desiredStep >= 0) stepperCtrl.setStep(desiredStep);
+      }
+    }
+  };
+
+  let scrollRaf = 0;
+  const throttledScroll = () => {
+    if (scrollRaf) return;
+    scrollRaf = requestAnimationFrame(() => {
+      scrollRaf = 0;
+      onScroll();
+    });
+  };
+
+  const mqNarrow = window.matchMedia("(max-width: 1100px)");
+  const onMqChange = () => placeStepperNode();
+
+  window.addEventListener("scroll", throttledScroll, { passive: true });
+  mqNarrow.addEventListener?.("change", onMqChange);
+  onScroll();
+
+  activeScrollCleanup = () => {
+    if (scrollRaf) cancelAnimationFrame(scrollRaf);
+    window.removeEventListener("scroll", throttledScroll);
+    mqNarrow.removeEventListener?.("change", onMqChange);
+  };
+}

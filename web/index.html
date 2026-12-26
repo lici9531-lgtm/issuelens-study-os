@@ -1,0 +1,247 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-theme="night">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>IssueLens 研习手账 — 后端 × AI Agent 互动图解工程书</title>
+  <link rel="stylesheet" href="./css/editorial.css" />
+</head>
+<body>
+  <!-- ==================== FLOATING APPLE/STRIPE TOP NAVIGATION BAR ==================== -->
+  <header class="topnav-wrap" id="topnav-wrap">
+    <div class="topnav">
+      <div class="topnav-left">
+        <button type="button" class="brand-pill" id="btn-brand-home" aria-label="返回全景架构首页">
+          <span class="brand-seal">研</span>
+          <span class="brand-title-wrap">
+            <strong class="brand-title">IssueLens 研习手账</strong>
+            <span class="brand-sub mono" id="nav-progress-pill">37/142 · 26%</span>
+          </span>
+        </button>
+      </div>
+
+      <nav class="topnav-tabs" id="topnav-tabs" aria-label="主导航">
+        <span class="nav-sliding-pill" id="nav-sliding-pill" aria-hidden="true"></span>
+        <button type="button" class="nav-tab active" data-view="home">全景架构</button>
+        <button type="button" class="nav-tab" data-view="handbook">知识地图 <span class="nav-cnt mono" id="nav-cnt-nodes">142</span></button>
+        <button type="button" class="nav-tab" data-view="mock">模拟面试 <span class="nav-badge-dot" id="nav-weak-dot" data-weak-dot hidden></span></button>
+        <button type="button" class="nav-tab" data-view="labs">原理实验室</button>
+        <button type="button" class="nav-tab" data-view="library">原稿与 PDF <span class="nav-cnt mono" id="nav-cnt-docs">24</span></button>
+        <button type="button" class="nav-tab" data-view="hot100">Hot 100</button>
+      </nav>
+
+      <div class="topnav-actions">
+        <button type="button" class="nav-icon-btn mono" id="btn-open-search" title="全局快速跳转 (⌘K)" aria-label="全局快速跳转">
+          <svg class="ui-ico" viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/></svg>
+          <kbd>⌘K</kbd>
+        </button>
+        <button type="button" class="nav-cta-btn" id="btn-open-import" title="拖入 PDF 或 Markdown 笔记自动解析配图入库">
+          <svg class="ui-ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12m0 0l-4-4m4 4l4-4M4 17v2a2 2 0 002 2h12a2 2 0 002-2v-2"/></svg>
+          <span>导入</span>
+        </button>
+        <button type="button" class="nav-icon-btn" id="btn-open-create" title="手动新建一条知识点卡片" aria-label="新建知识点卡片">
+          <svg class="ui-ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>
+        </button>
+        <button type="button" class="nav-icon-btn" id="btn-sync-now" title="重新扫描桌面学习规划与 Downloads 新 PDF" aria-label="同步新笔记">
+          <svg class="ui-ico" id="sync-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M21 12a9 9 0 11-2.64-6.36L21 8"/><path d="M21 3v5h-5"/></svg>
+        </button>
+        <button type="button" class="nav-icon-btn theme-pill-btn" id="btn-toggle-theme" title="切换星云暗夜 / 暖纸日光" aria-label="切换阅读主题">
+          <span id="theme-icon"><svg class="ui-ico" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M4.93 4.93l1.41 1.41m11.32 11.32l1.41 1.41M2 12h2m16 0h2M4.93 19.07l1.41-1.41m11.32-11.32l1.41-1.41"/></svg></span>
+          <span class="theme-pill-txt" id="theme-label">暖纸</span>
+        </button>
+        <button type="button" class="nav-icon-btn mobile-only-btn" id="btn-mobile-menu" aria-label="展开导航菜单" aria-expanded="false">
+          <svg class="ui-ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16"/></svg>
+        </button>
+      </div>
+    </div>
+  </header>
+
+  <!-- Mobile Navigation Backdrop + Fixed Dropdown Drawer (<= 960px) -->
+  <div class="mobile-nav-backdrop" id="mobile-nav-backdrop" hidden></div>
+  <div class="mobile-nav-sheet" id="mobile-nav-sheet" role="dialog" aria-label="移动端导航" hidden>
+    <div class="mobile-nav-grid" id="mobile-nav-links">
+      <button type="button" class="nav-tab" data-view="home">全景架构</button>
+      <button type="button" class="nav-tab" data-view="handbook">知识地图</button>
+      <button type="button" class="nav-tab" data-view="mock">模拟面试 <span class="nav-badge-dot" data-weak-dot hidden></span></button>
+      <button type="button" class="nav-tab" data-view="labs">原理实验室</button>
+      <button type="button" class="nav-tab" data-view="library">原稿与 PDF</button>
+      <button type="button" class="nav-tab" data-view="hot100">Hot 100</button>
+    </div>
+    <div class="mobile-nav-actions">
+      <button type="button" class="mobile-act-btn primary" data-mobile-action="import">导入笔记</button>
+      <button type="button" class="mobile-act-btn" data-mobile-action="create">新建卡片</button>
+      <button type="button" class="mobile-act-btn" data-mobile-action="sync">同步原稿</button>
+    </div>
+  </div>
+
+  <!-- ==================== FULL-WIDTH EDITORIAL STAGE ==================== -->
+  <main class="main-stage" id="main-stage">
+    <div id="view-root" class="view-root"></div>
+  </main>
+
+  <!-- ==================== CREATE NEW ILLUSTRATED NOTE MODAL ==================== -->
+  <div class="modal-mask" id="create-modal" hidden>
+    <div class="modal-sheet" role="dialog" aria-modal="true" aria-label="存入新知识点笔记">
+      <div class="modal-top">
+        <div>
+          <span class="eyebrow mono">NEW STUDY NOTE</span>
+          <h3>存入一条新的图解知识点</h3>
+        </div>
+        <button type="button" class="btn-close-x" id="btn-close-create" aria-label="关闭">×</button>
+      </div>
+
+      <form id="create-form" class="sheet-form">
+        <div class="field-grid-2">
+          <label class="field">
+            <span class="field-lbl">归属章节</span>
+            <select id="create-chapter"></select>
+          </label>
+          <label class="field">
+            <span class="field-lbl">配图主题模板</span>
+            <select id="create-diagram">
+              <option value="hybrid-rrf">混合检索 × RRF 管线图</option>
+              <option value="mvcc-locks">PostgreSQL MVCC 快照图</option>
+              <option value="btree-index">B+Tree 索引与回表图</option>
+              <option value="redis-arch">Redis 架构与缓存三防线</option>
+              <option value="async-arq-sse">ARQ 异步状态机与 SSE</option>
+              <option value="agent-fsm-mcp">受控 Agent 状态机与 MCP</option>
+              <option value="citation-gate">Pydantic 与引用强校验门禁</option>
+              <option value="python-gil-asyncio">Python GIL 与 Asyncio 阻塞图</option>
+              <option value="algo-lru">LRU 双向链表 + 哈希表图</option>
+              <option value="network-tcp-sse">TCP 握手与 SSE 对比图</option>
+            </select>
+          </label>
+        </div>
+
+        <div class="field-grid-2">
+          <label class="field">
+            <span class="field-lbl">掌握状态</span>
+            <select id="create-status">
+              <option value="partial">概念初过 [~]</option>
+              <option value="mastered">真过关 [x]</option>
+              <option value="todo">待攻克 [ ]</option>
+            </select>
+          </label>
+          <label class="field">
+            <span class="field-lbl">重要级别</span>
+            <select id="create-priority">
+              <option value="必会">必会</option>
+              <option value="加分">加分</option>
+              <option value="了解">了解</option>
+            </select>
+          </label>
+        </div>
+
+        <label class="field">
+          <span class="field-lbl">知识点标题（必填）</span>
+          <input type="text" id="create-title" required placeholder="例如：asyncpg 参数绑定 CAST(:exclude_num AS INTEGER) 排坑" />
+        </label>
+
+        <label class="field">
+          <span class="field-lbl">一句话核心直觉（让你 5 秒秒懂的总结）</span>
+          <input type="text" id="create-intuition" placeholder="用最直白的大白话总结这条知识点的本质..." />
+        </label>
+
+        <label class="field">
+          <span class="field-lbl">详细整理与踩坑笔记</span>
+          <textarea id="create-note" rows="4" placeholder="现象、根因、原理拆解、面试官可能怎么追问..."></textarea>
+        </label>
+
+        <label class="field">
+          <span class="field-lbl">核心代码 / SQL / 排障命令（可选）</span>
+          <textarea id="create-code" class="mono" rows="3" placeholder="粘贴可运行的最小示例..."></textarea>
+        </label>
+
+        <div class="sheet-actions">
+          <button type="button" class="btn-outline" id="btn-cancel-create">取消</button>
+          <button type="submit" class="btn-solid">保存并进入分屏精读</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- ==================== DRAG-AND-DROP PDF / MARKDOWN IMPORT MODAL ==================== -->
+  <div class="modal-mask" id="import-modal" hidden>
+    <div class="modal-sheet import-sheet" role="dialog" aria-modal="true" aria-label="导入 PDF 或 Markdown 笔记">
+      <div class="modal-top">
+        <div>
+          <span class="eyebrow mono">SEAMLESS INGESTION ENGINE</span>
+          <h3>导入新笔记（PDF / Markdown）</h3>
+          <p class="modal-sub">支持直接拖入 Gemini 生成的教材级 PDF 或 <code>.md</code> 原稿，自动抽取正文与高清配图，绝不修改桌面原文件。</p>
+        </div>
+        <button type="button" class="btn-close-x" id="btn-close-import" aria-label="关闭">×</button>
+      </div>
+
+      <form id="import-form" class="sheet-form">
+        <div class="dropzone" id="import-dropzone" tabindex="0" role="button" aria-label="点击或拖拽选择 PDF / Markdown 文件">
+          <input type="file" id="import-file-input" accept=".pdf,.md,.markdown,.txt" hidden />
+          <div class="dropzone-icon">📄</div>
+          <div class="dropzone-title" id="dropzone-title">把 PDF / Markdown 拖到这里，或点击选择文件</div>
+          <div class="dropzone-hint mono" id="dropzone-hint">支持 .pdf / .md / .markdown / .txt · 最大 30 MB · 自动过滤小图标提取高清配图</div>
+        </div>
+
+        <div class="import-mode-seg" role="radiogroup" aria-label="导入归档方式">
+          <button type="button" class="import-mode-btn active" role="radio" aria-checked="true" data-import-mode="new">
+            <strong>创建为新图解知识卡片</strong>
+            <span>自动归档至选定章节 + 资料馆</span>
+          </button>
+          <button type="button" class="import-mode-btn" role="radio" aria-checked="false" data-import-mode="attach">
+            <strong>追加到已有知识点</strong>
+            <span>把提取的高清配图与精要挂载到某节笔记</span>
+          </button>
+        </div>
+
+        <label class="field" id="import-chapter-field">
+          <span class="field-lbl">新卡片归属章节</span>
+          <select id="import-chapter"></select>
+        </label>
+
+        <div class="field" id="import-target-field" hidden>
+          <label class="field-lbl" for="import-target-node" id="import-target-label">选择要补充的已有知识点</label>
+          <input type="text" id="import-node-filter" placeholder="输入关键词快速筛选（如：MVCC、3.2、RRF、Redis）..." autocomplete="off" />
+          <select id="import-target-node"></select>
+        </div>
+
+        <div class="import-status-bar" id="import-status-bar" hidden>
+          <span class="spinner-dot"></span>
+          <span id="import-status-text">正在解析文档并提取高清原理图，请稍候...</span>
+        </div>
+
+        <div class="sheet-actions">
+          <button type="button" class="btn-outline" id="btn-cancel-import">取消</button>
+          <button type="submit" class="btn-solid" id="btn-submit-import" disabled>开始解析并入库</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- ==================== ⌘K SEARCH PALETTE ==================== -->
+  <div class="modal-mask" id="search-modal" hidden>
+    <div class="search-sheet" role="dialog" aria-modal="true" aria-label="全局快速跳转">
+      <div class="search-bar">
+        <span class="search-ico">⌕</span>
+        <input
+          type="text"
+          id="search-input"
+          placeholder="搜索任意知识点、图解笔记、实验室或桌面讲义（如：MVCC、RRF、LRU、回表、SSE）..."
+          autocomplete="off"
+        />
+        <kbd class="mono">ESC</kbd>
+      </div>
+      <div class="search-list" id="search-list"></div>
+    </div>
+  </div>
+
+  <!-- ==================== DIAGRAM LIGHTBOX ==================== -->
+  <div class="modal-mask lightbox-mask" id="lightbox-modal" hidden>
+    <button type="button" class="lightbox-close" id="btn-close-lightbox" aria-label="关闭高清预览">×</button>
+    <img id="lightbox-img" alt="高清图解预览" />
+    <div class="lightbox-cap" id="lightbox-cap"></div>
+  </div>
+
+  <!-- Toast -->
+  <div class="toast" id="toast" role="status" aria-live="polite"></div>
+
+  <script type="module" src="./js/app.js"></script>
+</body>
+</html>
