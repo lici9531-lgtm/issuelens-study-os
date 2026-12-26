@@ -3,7 +3,10 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="theme-color" content="#07080c" />
   <title>IssueLens 研习手账 — 后端 × AI Agent 互动图解工程书</title>
+  <link rel="manifest" href="./manifest.json" />
+  <link rel="icon" href="./assets/app-icon.svg" type="image/svg+xml" />
   <link rel="stylesheet" href="./css/editorial.css" />
 </head>
 <body>
@@ -35,9 +38,12 @@
           <svg class="ui-ico" viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/></svg>
           <kbd>⌘K</kbd>
         </button>
-        <button type="button" class="nav-cta-btn" id="btn-open-import" title="拖入 PDF 或 Markdown 笔记自动解析配图入库">
+        <button type="button" class="nav-cta-btn" id="btn-open-capture" title="反重力对话一键速记入库、导出手册与可选 AI 设置 (⌘J)">
+          <svg class="ui-ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M13 2L4 14h7l-1 8 9-12h-7l1-8z"/></svg>
+          <span>速记</span>
+        </button>
+        <button type="button" class="nav-icon-btn" id="btn-open-import" title="拖入 PDF 或 Markdown 笔记自动解析配图入库" aria-label="导入 PDF 或 Markdown">
           <svg class="ui-ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12m0 0l-4-4m4 4l4-4M4 17v2a2 2 0 002 2h12a2 2 0 002-2v-2"/></svg>
-          <span>导入</span>
         </button>
         <button type="button" class="nav-icon-btn" id="btn-open-create" title="手动新建一条知识点卡片" aria-label="新建知识点卡片">
           <svg class="ui-ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>
@@ -68,8 +74,8 @@
       <button type="button" class="nav-tab" data-view="hot100">Hot 100</button>
     </div>
     <div class="mobile-nav-actions">
-      <button type="button" class="mobile-act-btn primary" data-mobile-action="import">导入笔记</button>
-      <button type="button" class="mobile-act-btn" data-mobile-action="create">新建卡片</button>
+      <button type="button" class="mobile-act-btn primary" data-mobile-action="capture">⚡ 速记入库</button>
+      <button type="button" class="mobile-act-btn" data-mobile-action="import">导入 PDF</button>
       <button type="button" class="mobile-act-btn" data-mobile-action="sync">同步原稿</button>
     </div>
   </div>
@@ -229,6 +235,164 @@
         <kbd class="mono">ESC</kbd>
       </div>
       <div class="search-list" id="search-list"></div>
+    </div>
+  </div>
+
+  <!-- ==================== V7 ZERO-FRICTION QUICK CAPTURE (⌘J), ANTIGRAVITY SYNC & SETTINGS ==================== -->
+  <div class="modal-mask" id="capture-modal" hidden>
+    <div class="modal-sheet capture-sheet" role="dialog" aria-modal="true" aria-label="反重力对话速记入库与联动设置">
+      <div class="modal-top">
+        <div>
+          <span class="eyebrow mono">ZERO-FRICTION KNOWLEDGE INBOX · ⌘J</span>
+          <h3>反重力对话速记 · 联动与设置</h3>
+        </div>
+        <button type="button" class="btn-close-x" id="btn-close-capture" aria-label="关闭">×</button>
+      </div>
+
+      <div class="cap-tabs" role="tablist" aria-label="速记与联动功能切换">
+        <button type="button" role="tab" aria-selected="true" class="cap-tab-btn active" data-cap-tab="capture">⚡ 粘贴聊天入库</button>
+        <button type="button" role="tab" aria-selected="false" class="cap-tab-btn" data-cap-tab="sync">🔗 反重力自动同步 &amp; 导出</button>
+        <button type="button" role="tab" aria-selected="false" class="cap-tab-btn" data-cap-tab="settings">⚙ 可选 AI 面试官设置</button>
+      </div>
+
+      <!-- TAB 1: Zero-Friction Chat Capture -->
+      <div id="cap-pane-capture">
+        <form id="cap-form" class="sheet-form">
+          <div class="import-mode-seg" role="radiogroup" aria-label="入库方式">
+            <button type="button" class="import-mode-btn active" role="radio" aria-checked="true" data-cap-mode="new">
+              <strong>新建独立图解卡片</strong>
+              <span>自动归档至选定周次 + 48h 间隔复习</span>
+            </button>
+            <button type="button" class="import-mode-btn" role="radio" aria-checked="false" data-cap-mode="append">
+              <strong>无损追加到已有节点</strong>
+              <span>给 158 篇中任意一节叠加新案例/追问/截图</span>
+            </button>
+          </div>
+
+          <div class="field-grid-2" id="cap-chapter-field">
+            <label class="field">
+              <span class="field-lbl">归属周次章节</span>
+              <select id="cap-chapter"></select>
+            </label>
+            <label class="field">
+              <span class="field-lbl">真实大厂考频</span>
+              <select id="cap-freq">
+                <option value="S">S 级 · 大厂一面高频必考</option>
+                <option value="A" selected>A 级 · 项目深挖必问</option>
+                <option value="B">B 级 · 高分加分项</option>
+              </select>
+            </label>
+          </div>
+
+          <div class="field" id="cap-target-field" hidden>
+            <label class="field-lbl" for="cap-target-node">选择要增量叠加的已有知识点</label>
+            <input type="text" id="cap-node-filter" placeholder="输入关键词筛选（如：MVCC、3.4.1、Redis、Prompt Caching）..." autocomplete="off" />
+            <select id="cap-target-node"></select>
+          </div>
+
+          <label class="field">
+            <span class="field-lbl">标题（留空则自动从第一行/标题提取）</span>
+            <input type="text" id="cap-title" placeholder="例如：asyncpg 连接池爆满与多 Worker 乘法公式排障" />
+          </label>
+
+          <label class="field">
+            <span class="field-lbl">直接粘贴反重力 / Gemini 聊天回答（支持 Markdown 与 Ctrl+V 贴图）</span>
+            <textarea id="cap-raw-md" rows="7" placeholder="直接 Ctrl+V 粘贴一整段反重力/Gemini 回答，支持自动拆解标题、列表、代码块、Q&amp;A 与粘贴截图..."></textarea>
+          </label>
+
+          <div class="cap-parse-bar">
+            <button type="button" class="pill-action" id="btn-cap-parse-offline">离线智能解析预览</button>
+            <button type="button" class="pill-action" id="btn-cap-parse-ai">✨ 用可选 AI 提炼完整教材卡</button>
+            <span class="mono" style="font-size:11px;color:var(--ink-muted);" id="cap-status-msg" hidden></span>
+          </div>
+
+          <div class="cap-preview-box" id="cap-preview-box" hidden></div>
+
+          <div class="sheet-actions">
+            <button type="button" class="btn-outline" id="btn-cancel-capture">取消</button>
+            <button type="submit" class="btn-solid" id="btn-cap-submit">立即写入研习手账 →</button>
+          </div>
+        </form>
+      </div>
+
+      <!-- TAB 2: Antigravity Skill Sync & Export & Multi-Device Deployment -->
+      <div id="cap-pane-sync" hidden>
+        <div class="cap-guide-stack">
+          <div class="cap-guide-card">
+            <div class="mono" style="font-size:10.5px;color:var(--sage);font-weight:700;margin-bottom:5px;">INSTALLED GLOBAL SKILL · 反重力原生零代码同步</div>
+            <h4 style="margin:0 0 6px;font-size:15px;">在任意新反重力对话窗口里，一句话自动入库</h4>
+            <p style="margin:0 0 10px;font-size:13px;color:var(--ink-secondary);line-height:1.68;">
+              已为你装好全局技能 <code>~/.gemini/antigravity/skills/issuelens-sync</code>。以后你在任何新会话里学完新知识或做完模拟面试，直接用你现有的反重力订阅说一句：
+            </p>
+            <div class="cap-cmd-box mono">“把我们刚才聊的知识点整理成教材级笔记，用 issuelens-sync 技能存入我的 IssueLens 研习手账。”</div>
+            <button type="button" class="pill-action" id="btn-copy-skill-cmd" style="margin-top:9px;">复制这句指令</button>
+          </div>
+
+          <div class="cap-guide-card">
+            <div class="mono" style="font-size:10.5px;color:var(--cobalt);font-weight:700;margin-bottom:5px;">PORTABLE INTERVIEW HANDBOOK · 考前速查导出</div>
+            <h4 style="margin:0 0 6px;font-size:15px;">一键导出《IssueLens 个人面试复盘手册》</h4>
+            <p style="margin:0 0 10px;font-size:13px;color:var(--ink-secondary);line-height:1.65;">
+              自动汇总你的薄弱雷达、所有费曼复述笔记、同步卡片与剩余 S 级高频清单，生成干净 Markdown 随时手机速览或打印。
+            </p>
+            <a class="btn-solid" style="display:inline-flex;padding:9px 15px;font-size:13px;" href="/api/export/handbook" download>下载个人面试复盘手册 (.md) ↓</a>
+          </div>
+
+          <div class="cap-guide-card">
+            <div class="mono" style="font-size:10.5px;color:var(--amber);font-weight:700;margin-bottom:5px;">MULTI-DEVICE &amp; CLOUD · 手机 / 平板 / 2C2G 云端部署</div>
+            <p style="margin:0;font-size:12.8px;color:var(--ink-secondary);line-height:1.7;">
+              已备齐 <code>Dockerfile</code>、<code>docker-compose.yml</code>、<code>Caddyfile</code>、PWA 主屏幕图标与密码/Token 鉴权。本机装 Tailscale 立即可在手机访问；上云只需先跑 <code>python3 scripts/bundle_for_cloud.py</code> 打包只读快照，再配 <code>.env</code> 密码与 Token 即可 <code>docker compose --profile https up -d</code>！
+            </p>
+          </div>
+        </div>
+      </div>
+
+      <!-- TAB 3: Optional BYO-LLM Settings -->
+      <div id="cap-pane-settings" hidden>
+        <form id="cap-settings-form" class="sheet-form">
+          <p style="margin:0;font-size:13px;color:var(--ink-secondary);line-height:1.68;">
+            <strong>完全可选</strong>：不填任何 Key 时，网站 100% 离线可用，且每个节点与模拟面试都支持<strong>一键复制 Prompt 扔回反重力使用你的现有订阅</strong>。若你希望在手机/平板脱离反重力直接点击「AI 面试官逐句批改」或「AI 自动提炼聊天卡片」，可在此填入个人 OpenAI-Compatible API Key（仅加密级权限保存在本机 <code>storage/secrets.json</code>，已加入 <code>.gitignore</code>）。
+          </p>
+          <div class="mono" style="font-size:11.5px;padding:9px 12px;border-radius:10px;background:var(--paper);border:1px solid var(--border);color:var(--sage);" id="set-ai-mask">正在读取配置...</div>
+          <div class="field-grid-2">
+            <label class="field">
+              <span class="field-lbl">API Base URL（支持 DeepSeek / 本地 Ollama）</span>
+              <input type="text" id="set-ai-base" placeholder="https://api.deepseek.com/v1" />
+            </label>
+            <label class="field">
+              <span class="field-lbl">模型名称（Model）</span>
+              <input type="text" id="set-ai-model" placeholder="deepseek-chat" />
+            </label>
+          </div>
+          <label class="field">
+            <span class="field-lbl">API Key（留空保持已存 Key 不变）</span>
+            <input type="password" id="set-ai-key" autocomplete="off" placeholder="sk-..." />
+          </label>
+          <div class="sheet-actions">
+            <button type="button" class="btn-outline" id="btn-clear-ai-key">清除 Key 切回纯离线</button>
+            <button type="submit" class="btn-solid">保存本机可选配置</button>
+          </div>
+        </form>
+      </div>
+    </div>
+  </div>
+
+  <!-- ==================== MULTI-DEVICE PASSWORD UNLOCK GATE (Active Only When ISSUELENS_PASSWORD Is Set) ==================== -->
+  <div class="modal-mask" id="auth-modal" hidden>
+    <div class="modal-sheet" style="width:min(420px,100%);" role="dialog" aria-modal="true" aria-label="登录 IssueLens 研习手账">
+      <div class="modal-top">
+        <div>
+          <span class="eyebrow mono">PRIVATE STUDY OS · ACCESS LOCK</span>
+          <h3>解锁你的 IssueLens 研习手账</h3>
+        </div>
+      </div>
+      <form id="auth-form" class="sheet-form">
+        <label class="field">
+          <span class="field-lbl">访问密码（由服务端环境变量 ISSUELENS_PASSWORD 控制）</span>
+          <input type="password" id="auth-password-input" required autocomplete="current-password" placeholder="输入你的私人访问密码..." />
+        </label>
+        <div id="auth-error-msg" style="font-size:12.5px;color:var(--rose);" hidden></div>
+        <button type="submit" class="btn-solid" style="width:100%;">进入书阁 →</button>
+      </form>
     </div>
   </div>
 

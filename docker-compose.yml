@@ -1,0 +1,40 @@
+services:
+  issuelens-study-os:
+    build: .
+    container_name: issuelens-study-os
+    restart: unless-stopped
+    environment:
+      - PORT=8765
+      - ISSUELENS_PASSWORD=${ISSUELENS_PASSWORD:-}
+      - ISSUELENS_TOKEN=${ISSUELENS_TOKEN:-}
+      - ISSUELENS_AI_BASE=${ISSUELENS_AI_BASE:-https://api.deepseek.com/v1}
+      - ISSUELENS_AI_KEY=${ISSUELENS_AI_KEY:-}
+      - ISSUELENS_AI_MODEL=${ISSUELENS_AI_MODEL:-deepseek-chat}
+    volumes:
+      - ./storage:/app/storage
+      - ./web/assets/imported:/app/web/assets/imported
+    ports:
+      - "127.0.0.1:8765:8765"
+
+  # Optional Caddy reverse proxy for automatic HTTPS on a public cloud server:
+  # Run with: docker compose --profile https up -d
+  caddy:
+    image: caddy:2-alpine
+    container_name: issuelens-caddy
+    profiles: ["https"]
+    restart: unless-stopped
+    ports:
+      - "80:80"
+      - "443:443"
+    environment:
+      - STUDY_DOMAIN=${STUDY_DOMAIN:-study.example.com}
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    depends_on:
+      - issuelens-study-os
+
+volumes:
+  caddy_data:
+  caddy_config:

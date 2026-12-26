@@ -33,6 +33,17 @@
   "importedDocs": [],
   "weakNodeIds": [],
   "mockHistory": [],
-  "studyActivity": {},
-  "srsReviews": {}
+  "studyActivity": {
+    "2026-12-26": 2
+  },
+  "srsReviews": {
+    "sync-1798281701608": {
+      "id": "sync-1798281701608",
+      "kind": "node",
+      "intervalHours": 48,
+      "streak": 0,
+      "lastReviewedAt": 1798281701,
+      "nextDueAt": 1798454501
+    }
+  }
 }

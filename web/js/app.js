@@ -20,6 +20,10 @@ import {
   mountLiveFlowSim,
   cleanupLiveFlowSim,
 } from "./live_flow_sim.js";
+import {
+  renderDailyFocusHtml,
+  initQuickCaptureModal,
+} from "./quick_capture.js";
 import { highlightCode } from "./highlighter.js";
 
 let homeRevealObserver = null;
@@ -333,6 +337,9 @@ function renderHome(root) {
     ${renderBookshelfHeroHtml({ parts, chapters, nodes, progress, totalRealFigs, pdfCount: pdfDocs.length })}
 
     <div class="container-xl home-below-fold">
+      <!-- DAILY 15-MIN FOCUS: HIGHEST-ROI ANTI-SELF-DECEPTION STUDY PATH -->
+      ${renderDailyFocusHtml(appData)}
+
       <!-- SCREEN 2: SAMWHO-GRADE LIVE BACKEND TRAFFIC PHYSICS SIMULATOR -->
       ${renderLiveFlowSimHtml()}
 
@@ -609,6 +616,15 @@ function renderHome(root) {
   });
   mountHomeReveals(root);
 
+  // Wire Daily 15-Min Focus Strip actions
+  root.querySelectorAll("[data-df-note]").forEach((btn) => {
+    btn.addEventListener("click", () => actions.openNote(btn.dataset.dfNote));
+  });
+  root.querySelectorAll("[data-df-view]").forEach((btn) => {
+    btn.addEventListener("click", () => actions.switchView(btn.dataset.dfView));
+  });
+  root.querySelector("#df-open-capture")?.addEventListener("click", () => actions.openQuickCapture());
+
   // Wire 48h SRS Queue & Hot 100 quick actions
   root.querySelectorAll("[data-srs-pass]").forEach((btn) => {
     btn.addEventListener("click", async () => {
@@ -647,6 +663,8 @@ function renderMetroNodesHtml(allChapNodes) {
   let filtered = allChapNodes;
   if (state.handbookFilter === "mastered") filtered = allChapNodes.filter((n) => n.status === "mastered");
   else if (state.handbookFilter === "todo") filtered = allChapNodes.filter((n) => n.status !== "mastered");
+  else if (state.handbookFilter === "S") filtered = allChapNodes.filter((n) => n.interviewFreq === "S");
+  else if (state.handbookFilter === "gap") filtered = allChapNodes.filter((n) => Boolean(n.isMarketGap));
   else if (state.handbookFilter === "必会") filtered = allChapNodes.filter((n) => n.priority.includes("必会"));
 
   const groups = new Map();
@@ -686,7 +704,11 @@ function renderMetroNodesHtml(allChapNodes) {
                 <span class="metro-orb ${escapeHtml(n.status)}" aria-hidden="true"></span>
                 <article class="lesson-card" tabindex="0" role="button" aria-label="打开 ${escapeHtml(n.code)} ${escapeHtml(n.title)}" data-open-note="${escapeHtml(n.id)}">
                   <div class="lc-top">
-                    <span class="lc-code mono">${escapeHtml(n.code)} · ${escapeHtml(n.priority)}</span>
+                    <span class="lc-code mono">
+                      ${escapeHtml(n.code)} · ${escapeHtml(n.priority)}
+                      ${n.interviewFreq === "S" ? `<span class="freq-badge s">S 级必考</span>` : n.interviewFreq === "A" ? `<span class="freq-badge a">A 级深挖</span>` : ""}
+                      ${n.isMarketGap ? `<span class="freq-badge gap">真题补漏</span>` : ""}
+                    </span>
                     <span class="status-badge ${escapeHtml(n.status)}">${stLabel}</span>
                   </div>
                   <h3 class="lc-title">${escapeHtml(n.title)}</h3>
@@ -772,12 +794,13 @@ function renderHandbook(root) {
           </div>
         </div>
 
-        <!-- Filter Pills -->
+        <!-- Filter Pills (with Real Enterprise Interview Frequency & Market Gap Filters) -->
         <div class="chapter-filter-bar">
           <button type="button" class="filter-tab ${state.handbookFilter === "all" ? "active" : ""}" data-hf="all">全部 (${totalInChap})</button>
+          <button type="button" class="filter-tab ${state.handbookFilter === "S" ? "active" : ""}" data-hf="S">S 级必考 (${allChapNodes.filter((n) => n.interviewFreq === "S").length})</button>
+          ${allChapNodes.some((n) => n.isMarketGap) ? `<button type="button" class="filter-tab ${state.handbookFilter === "gap" ? "active" : ""}" data-hf="gap">2026 真题补漏 (${allChapNodes.filter((n) => n.isMarketGap).length})</button>` : ""}
           <button type="button" class="filter-tab ${state.handbookFilter === "todo" ? "active" : ""}" data-hf="todo">未过关 (${totalInChap - masteredInChap})</button>
           <button type="button" class="filter-tab ${state.handbookFilter === "mastered" ? "active" : ""}" data-hf="mastered">已真过关 (${masteredInChap})</button>
-          <button type="button" class="filter-tab ${state.handbookFilter === "必会" ? "active" : ""}" data-hf="必会">仅看必会</button>
         </div>
 
         <!-- Connected Vertical Learning Metro Spine (isolated container so filtering never jumps ribbon!) -->
@@ -1409,8 +1432,25 @@ function renderCurrentView(opts = {}) {
   }
 }
 
+let quickCaptureCtrl = null;
+
 const actions = {
   toast,
+  apiPost,
+  openQuickCapture(opts = {}) {
+    closeMobileMenu();
+    quickCaptureCtrl?.open(opts);
+  },
+  async copyText(text, okMsg = "✓ 已复制到剪贴板") {
+    try {
+      await navigator.clipboard.writeText(String(text || ""));
+      toast(okMsg);
+      return true;
+    } catch {
+      toast("复制失败，请检查浏览器剪贴板权限");
+      return false;
+    }
+  },
   switchView(viewName) {
     if (viewName === "mock") state.mockFocusNodeId = null;
     state.view = viewName;
@@ -1715,9 +1755,13 @@ function initSearch() {
     if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") {
       e.preventDefault();
       if (modal.hidden) open(); else close();
+    } else if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "j") {
+      e.preventDefault();
+      actions.openQuickCapture();
     } else if (e.key === "Escape") {
       close();
       closeMobileMenu();
+      quickCaptureCtrl?.close();
       document.getElementById("create-modal").hidden = true;
       if (!importState.uploading) document.getElementById("import-modal").hidden = true;
       const lbEl = document.getElementById("lightbox-modal");
@@ -1847,8 +1891,44 @@ function initImportModal() {
   });
 }
 
-/* ==================== Boot ==================== */
+/* ==================== Boot (with Optional Multi-Device Password Gate) ==================== */
+async function ensureAuthenticated() {
+  try {
+    const r = await fetch("/api/auth/status", { cache: "no-store" });
+    if (!r.ok) return true;
+    const st = await r.json();
+    if (!st.authRequired || st.authenticated) return true;
+  } catch {
+    return true;
+  }
+
+  return new Promise((resolve) => {
+    const authModal = document.getElementById("auth-modal");
+    const authForm = document.getElementById("auth-form");
+    const pwdInput = document.getElementById("auth-password-input");
+    const errEl = document.getElementById("auth-error-msg");
+    if (!authModal || !authForm) { resolve(true); return; }
+    authModal.hidden = false;
+    setTimeout(() => pwdInput?.focus(), 40);
+    authForm.addEventListener("submit", async (e) => {
+      e.preventDefault();
+      if (errEl) errEl.hidden = true;
+      try {
+        await apiPost("/api/auth/login", { password: pwdInput?.value || "" });
+        authModal.hidden = true;
+        resolve(true);
+      } catch (err) {
+        if (errEl) {
+          errEl.textContent = err.message || "密码不正确";
+          errEl.hidden = false;
+        }
+      }
+    });
+  });
+}
+
 async function boot() {
+  await ensureAuthenticated();
   try {
     const res = await fetch("/api/bootstrap");
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
@@ -1881,11 +1961,27 @@ async function boot() {
     btn.addEventListener("click", () => {
       closeMobileMenu();
       const act = btn.dataset.mobileAction;
-      if (act === "import") actions.openImportModal();
+      if (act === "capture") actions.openQuickCapture();
+      else if (act === "import") actions.openImportModal();
       else if (act === "create") actions.openCreateModal();
       else if (act === "sync") actions.syncNow();
     });
   });
+
+  // Zero-Friction Quick Capture (⌘J), Antigravity Sync & Optional AI Settings
+  quickCaptureCtrl = initQuickCaptureModal({
+    getAppData: () => appData,
+    apiPost,
+    toast,
+    pasteImage: (dataUrl) => actions.pasteImage(dataUrl),
+    onIngested: async (nodeId) => {
+      const syncRes = await fetch("/api/sync", { cache: "no-store" });
+      if (syncRes.ok) appData = await syncRes.json();
+      if (nodeId && appData.nodes.some((n) => n.id === nodeId)) actions.openNote(nodeId);
+      else renderCurrentView();
+    },
+  });
+  document.getElementById("btn-open-capture")?.addEventListener("click", () => actions.openQuickCapture());
 
   // Create Note Modal
   document.getElementById("btn-open-create").addEventListener("click", () => actions.openCreateModal());

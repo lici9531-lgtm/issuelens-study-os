@@ -18,6 +18,7 @@
 import { renderConceptDiagram } from "./diagrams.js";
 import { mountSingleLab, stopLabAnimations } from "./labs.js";
 import { highlightCode } from "./highlighter.js";
+import { buildAntigravityGrillPrompt } from "./quick_capture.js";
 import { mountStepperWidget, cleanupSteppers } from "./steppers.js";
 
 let activeScrollCleanup = null;
@@ -292,8 +293,15 @@ export function renderStudyNote(container, node, allNodes, actions) {
         <header class="note-hero" data-stage-cue="${pickCue(hasRealImgs ? "media" : "stepper")}">
           <div class="note-meta-row">
             <span class="meta-chip mono">${escapeHtml(node.week)} · ${escapeHtml(node.code)}</span>
-            <span class="meta-chip prio">${escapeHtml(rich.stars || node.priority)}</span>
-            <span class="meta-chip source">${escapeHtml(rich.sourceBadge || "IssueLens V3 教材精编")}</span>
+            ${
+              node.interviewFreq === "S"
+                ? `<span class="freq-badge s">S 级大厂高频必考</span>`
+                : node.interviewFreq === "A"
+                  ? `<span class="freq-badge a">A 级项目深挖</span>`
+                  : `<span class="freq-badge b">B 级加分项</span>`
+            }
+            ${node.isMarketGap ? `<span class="freq-badge gap">2026 真题补漏</span>` : ""}
+            <span class="meta-chip source">${escapeHtml(rich.sourceBadge || "IssueLens 教材精编")}</span>
             <span class="meta-chip subtle mono">约 ${readingMin} min</span>
           </div>
           <h1 class="note-h1">${escapeHtml(node.title)}</h1>
@@ -302,6 +310,10 @@ export function renderStudyNote(container, node, allNodes, actions) {
               ? `<div class="note-sub-sec mono">所属小节：${escapeHtml(cleanSectionTitle(node.section))}</div>`
               : ""
           }
+          <div class="note-hero-tools">
+            <button type="button" class="pill-action" id="btn-note-grill-prompt">复制反重力 3 轮拷打 Prompt</button>
+            <button type="button" class="pill-action" id="btn-note-append-chat">+ 追加聊天笔记到此节</button>
+          </div>
         </header>
 
         <!-- 1. Story Pain-Point Intro + One-Sentence Core Intuition -->
@@ -1147,6 +1159,17 @@ export function renderStudyNote(container, node, allNodes, actions) {
     img.addEventListener("keydown", (e) => {
       if (e.key === "Enter" || e.key === " ") { e.preventDefault(); open(); }
     });
+  });
+
+  // Antigravity 3-Round Grilling Prompt (Zero Extra API Cost) + Append Chat Note to This Node
+  container.querySelector("#btn-note-grill-prompt")?.addEventListener("click", () => {
+    actions.copyText?.(
+      buildAntigravityGrillPrompt(node),
+      "✓ 已复制三连拷打 Prompt！直接粘进反重力聊天框即可用订阅做真人级追问"
+    );
+  });
+  container.querySelector("#btn-note-append-chat")?.addEventListener("click", () => {
+    actions.openQuickCapture?.({ mode: "append", targetNodeId: node.id });
   });
 
   // Safe Copy Buttons

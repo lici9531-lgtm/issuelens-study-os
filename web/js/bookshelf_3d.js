@@ -33,6 +33,7 @@ const VOLUME_THEMES = [
     quote: "从 FastAPI、B+Tree 覆盖索引到 pgvector 混合检索的工程底座",
     featuredNoteId: "kp-3.4.1",
     featuredNoteLabel: "3.4.1 MVCC 快照精读",
+    foilCover: "./assets/cover-vol1-foil.jpg",
   },
   {
     vol: "VOL. 02",
@@ -49,6 +50,7 @@ const VOLUME_THEMES = [
     quote: "Redis Lua 原子锁、ARQ 异步状态机、FastMCP 只读沙箱与引用强校验",
     featuredNoteId: "kp-5.2.3",
     featuredNoteLabel: "5.2.3 受控 Agent 硬预算",
+    foilCover: "./assets/cover-vol2-foil.jpg",
   },
   {
     vol: "VOL. 03",
@@ -65,6 +67,7 @@ const VOLUME_THEMES = [
     quote: "防时间穿越评测、四版本消融实验、pytest 回归与公网 Caddy 生产上线",
     featuredNoteId: "kp-7.1.1",
     featuredNoteLabel: "7.1.1 防数据泄露评测集",
+    foilCover: "./assets/cover-vol3-foil.jpg",
   },
   {
     vol: "VOL. 04",
@@ -81,6 +84,7 @@ const VOLUME_THEMES = [
     quote: "简历量化重写、3 分钟连环追问反杀、手撕 LRU 与 48h 盲敲过关",
     featuredNoteId: "kp-2.4.3",
     featuredNoteLabel: "LC 146 双向链表 LRU",
+    foilCover: "./assets/cover-vol4-foil.jpg",
   },
 ];
 
@@ -175,8 +179,8 @@ export function renderBookshelfHeroHtml({ parts, chapters, nodes, progress, tota
 
                       <div class="b3-plate">
                         ${
-                          v.part.cover
-                            ? `<img src="${escapeHtml(v.part.cover)}" alt="" loading="eager" draggable="false" />`
+                          v.theme.foilCover || v.part.cover
+                            ? `<img src="${escapeHtml(v.theme.foilCover || v.part.cover)}" alt="" loading="eager" draggable="false" />`
                             : ""
                         }
                         <div class="b3-plate-tint"></div>

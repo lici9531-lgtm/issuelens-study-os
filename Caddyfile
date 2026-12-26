@@ -1,0 +1,7 @@
+{$STUDY_DOMAIN} {
+    encode gzip zstd
+    reverse_proxy issuelens-study-os:8765 {
+        flush_interval -1
+        header_up X-Forwarded-Proto {scheme}
+    }
+}

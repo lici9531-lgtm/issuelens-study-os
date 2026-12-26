@@ -37,6 +37,20 @@ from PIL import Image
 
 from knowledge_content import get_rich_note, pick_svg_diagram
 from knowledge_deep_v3 import ARCHITECTURE_LAYERS, ensure_v3_defaults_for_custom
+from knowledge_market_gaps import get_market_gap_nodes, infer_interview_freq
+from v7_engine import (
+    ai_grade_mock_answer,
+    ai_structure_chat_note,
+    build_markdown_export,
+    check_request_auth,
+    is_auth_enabled,
+    load_ai_settings,
+    make_session_token,
+    mask_api_key,
+    parse_chat_markdown,
+    save_ai_settings,
+    verify_login_password,
+)
 
 ROOT_DIR = Path(__file__).resolve().parent
 WEB_DIR = ROOT_DIR / "web"
@@ -44,8 +58,14 @@ STORAGE_DIR = ROOT_DIR / "storage"
 STATE_FILE = STORAGE_DIR / "user_state.json"
 IMPORTED_DOCS_DIR = STORAGE_DIR / "imported_docs"
 IMPORTED_ASSETS_DIR = WEB_DIR / "assets" / "imported"
-STUDY_DIR = Path("/home/peng/Desktop/学习规划")
-DOWNLOADS_DIR = Path("/home/peng/Downloads")
+
+_DEFAULT_STUDY = Path("/home/peng/Desktop/学习规划")
+_BUNDLE_STUDY = STORAGE_DIR / "bundle" / "study"
+_DEFAULT_DL = Path("/home/peng/Downloads")
+_BUNDLE_DL = STORAGE_DIR / "bundle" / "downloads"
+
+STUDY_DIR = Path(os.environ.get("ISSUELENS_STUDY_DIR", "")) if os.environ.get("ISSUELENS_STUDY_DIR") else (_DEFAULT_STUDY if _DEFAULT_STUDY.exists() else _BUNDLE_STUDY)
+DOWNLOADS_DIR = Path(os.environ.get("ISSUELENS_DOWNLOADS_DIR", "")) if os.environ.get("ISSUELENS_DOWNLOADS_DIR") else (_DEFAULT_DL if _DEFAULT_DL.exists() else _BUNDLE_DL)
 
 STORAGE_DIR.mkdir(parents=True, exist_ok=True)
 IMPORTED_DOCS_DIR.mkdir(parents=True, exist_ok=True)
@@ -359,8 +379,16 @@ def parse_master_catalog() -> dict[str, Any]:
                 "labId": lab_id,
                 "isCustom": False,
             }
+            node_obj["interviewFreq"] = infer_interview_freq(node_obj)
             node_obj["rich"] = get_rich_note(node_obj)
             nodes.append(node_obj)
+
+    # Inject 16 real 2025-2026 enterprise interview blindspot nodes (strictly read-only on Desktop!)
+    existing_ids = {n["id"] for n in nodes}
+    for gap in get_market_gap_nodes():
+        if gap["id"] not in existing_ids:
+            nodes.append(gap)
+            existing_ids.add(gap["id"])
 
     return {"parts": parts, "chapters": chapters, "nodes": nodes}
 
@@ -612,10 +640,20 @@ def apply_overrides_to_node(node: dict[str, Any], ov: dict[str, Any]) -> None:
     for k in ("status", "userNote", "codeSnippet"):
         if k in ov:
             node[k] = ov[k]
+    if ov.get("interviewFreq") in ("S", "A", "B"):
+        node["interviewFreq"] = ov["interviewFreq"]
     if "extraImages" in ov:
         node["rich"]["realImages"] = list(node["rich"].get("realImages", [])) + list(ov["extraImages"])
     if "extraSections" in ov:
         node["rich"]["deepSections"] = list(node["rich"].get("deepSections", [])) + list(ov["extraSections"])
+    if "extraQA" in ov:
+        node["rich"]["interviewQA"] = list(node["rich"].get("interviewQA", [])) + list(ov["extraQA"])
+    if "extraTree" in ov:
+        node["rich"]["interviewTree"] = list(node["rich"].get("interviewTree", [])) + list(ov["extraTree"])
+    if isinstance(ov.get("extraDiff"), dict) and ov["extraDiff"].get("badCode"):
+        node["rich"]["codeDiff"] = ov["extraDiff"]
+    if isinstance(ov.get("extraDrill"), dict) and ov["extraDrill"].get("buggyCode"):
+        node["rich"]["blindDrill"] = ov["extraDrill"]
 
 
 def build_bootstrap_payload() -> dict[str, Any]:
@@ -658,6 +696,7 @@ def build_bootstrap_payload() -> dict[str, Any]:
 
     custom_nodes = copy.deepcopy(state_snap.get("customNodes", []))
     for cn in custom_nodes:
+        cn["interviewFreq"] = infer_interview_freq(cn)
         if "rich" not in cn:
             cn["rich"] = get_rich_note(cn)
         ensure_v3_defaults_for_custom(cn)
@@ -867,6 +906,40 @@ class StudyHandbookHandler(BaseHTTPRequestHandler):
         route = parsed.path
         qs = urllib.parse.parse_qs(parsed.query)
 
+        if route == "/api/auth/status":
+            self._send_json({
+                "authRequired": is_auth_enabled(),
+                "authenticated": check_request_auth(self.headers),
+            })
+            return
+
+        if route.startswith("/api/") and not check_request_auth(self.headers):
+            self._send_json({"error": "unauthorized", "authRequired": True}, 401)
+            return
+
+        if route == "/api/settings":
+            cfg = load_ai_settings()
+            self._send_json({
+                "configured": bool(cfg["apiKey"]),
+                "apiBase": cfg["apiBase"],
+                "model": cfg["model"],
+                "maskedKey": mask_api_key(cfg["apiKey"]),
+                "authRequired": is_auth_enabled(),
+            })
+            return
+
+        if route == "/api/export/handbook":
+            md = build_markdown_export(build_bootstrap_payload()).encode("utf-8")
+            fname = f"IssueLens-interview-handbook-{time.strftime('%Y%m%d')}.md"
+            self.send_response(200)
+            self.send_header("Content-Type", "text/markdown; charset=utf-8")
+            self.send_header("Content-Disposition", f'attachment; filename="{fname}"')
+            self.send_header("Content-Length", str(len(md)))
+            self.send_header("Cache-Control", "no-store")
+            self.end_headers()
+            self.wfile.write(md)
+            return
+
         if route in ("/api/bootstrap", "/api/sync"):
             self._send_json(build_bootstrap_payload())
             return
@@ -1049,11 +1122,289 @@ class StudyHandbookHandler(BaseHTTPRequestHandler):
             self._send_json({"error": "请求体无效或过大"}, status)
             return
 
+        if route == "/api/auth/login":
+            if not is_auth_enabled():
+                self._send_json({"ok": True, "authRequired": False})
+                return
+            password = str(body.get("password", "") or "")
+            if not verify_login_password(password):
+                self._send_json({"error": "密码错误，请重试"}, 401)
+                return
+            tok = make_session_token()
+            raw = json.dumps({"ok": True, "authenticated": True}).encode("utf-8")
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json; charset=utf-8")
+            self.send_header("Content-Length", str(len(raw)))
+            secure_attr = "; Secure" if self.headers.get("X-Forwarded-Proto", "").lower() == "https" else ""
+            self.send_header("Set-Cookie", f"issuelens_auth={tok}; Path=/; HttpOnly; SameSite=Lax; Max-Age=1209600{secure_attr}")
+            self.end_headers()
+            self.wfile.write(raw)
+            return
+
+        if route == "/api/auth/logout":
+            raw = json.dumps({"ok": True}).encode("utf-8")
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json; charset=utf-8")
+            self.send_header("Content-Length", str(len(raw)))
+            self.send_header("Set-Cookie", "issuelens_auth=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0")
+            self.end_headers()
+            self.wfile.write(raw)
+            return
+
+        if route.startswith("/api/") and not check_request_auth(self.headers):
+            self._send_json({"error": "unauthorized", "authRequired": True}, 401)
+            return
+
+        if route == "/api/settings":
+            api_base = str(body.get("apiBase", "") or "")
+            model = str(body.get("model", "") or "")
+            api_key = body.get("apiKey", None)
+            if api_key is not None and not isinstance(api_key, str):
+                self._send_json({"error": "invalid apiKey"}, 400)
+                return
+            res, code = save_ai_settings(api_base, api_key, model)
+            self._send_json(res, code)
+            return
+
+        if route == "/api/chat/parse":
+            raw_text = body.get("rawText", "")
+            if not isinstance(raw_text, str) or not raw_text.strip():
+                self._send_json({"error": "请输入或粘贴聊天内容"}, 400)
+                return
+            use_ai = bool(body.get("useAI", False))
+            if use_ai:
+                parsed_ai, err = ai_structure_chat_note(raw_text)
+                if err:
+                    self._send_json({"error": err}, 400)
+                    return
+                self._send_json({"ok": True, "mode": "ai", "structured": parsed_ai})
+                return
+            parsed_md = parse_chat_markdown(raw_text, str(body.get("title", "") or ""))
+            self._send_json({"ok": True, "mode": "offline", "structured": parsed_md})
+            return
+
+        if route == "/api/mock/ai-grade":
+            q = str(body.get("question", "") or "").strip()
+            ref = str(body.get("answer", "") or "").strip()
+            draft = str(body.get("draft", "") or "").strip()
+            kps = body.get("keyPoints", [])
+            if not q or not draft:
+                self._send_json({"error": "请先在速记框输入你的口述要点，再请 AI 面试官批改追问"}, 400)
+                return
+            if not isinstance(kps, list):
+                kps = []
+            res, err = ai_grade_mock_answer(q, ref, [str(x) for x in kps[:8]], draft)
+            if err:
+                self._send_json({"error": err}, 400)
+                return
+            self._send_json({"ok": True, "grade": res})
+            return
+
         with STATE_LOCK:
             self._handle_post_locked(route, body)
 
     def _handle_post_locked(self, route: str, body: dict[str, Any]) -> None:
         state = load_user_state()
+
+        if route == "/api/ingest/rich":
+            mode = str(body.get("mode", "new") or "new").strip().lower()
+            if mode not in ("new", "append"):
+                self._send_json({"error": "mode must be 'new' or 'append'"}, 400)
+                return
+
+            # Allow rawMarkdown shortcut for quick copy-paste ingestion
+            raw_md = body.get("rawMarkdown", "")
+            if isinstance(raw_md, str) and raw_md.strip() and not body.get("deepSections"):
+                parsed_md = parse_chat_markdown(raw_md, str(body.get("title", "") or ""))
+                for k, v in parsed_md.items():
+                    if not body.get(k):
+                        body[k] = v
+
+            catalog = parse_master_catalog()
+            if mode == "append":
+                target_id = str(body.get("targetNodeId", "") or "").strip()
+                all_ids = {n["id"] for n in catalog["nodes"]} | {c["id"] for c in state.get("customNodes", [])}
+                if not target_id or target_id not in all_ids:
+                    self._send_json({"error": f"targetNodeId 不存在: {target_id!r}"}, 400)
+                    return
+
+                new_secs = []
+                for sec in body.get("deepSections", []) or []:
+                    if isinstance(sec, dict) and str(sec.get("title", "")).strip():
+                        item = {"title": str(sec["title"]).strip()[:120], "body": str(sec.get("body", "")).strip()[:4000]}
+                        if isinstance(sec.get("bullets"), list) and sec["bullets"]:
+                            item["bullets"] = [str(b).strip()[:300] for b in sec["bullets"][:10] if str(b).strip()]
+                        new_secs.append(item)
+                if not new_secs and str(body.get("intuition", "")).strip():
+                    new_secs.append({
+                        "title": str(body.get("title", "") or "反重力对话补充精要").strip()[:100],
+                        "body": str(body["intuition"]).strip()[:3000],
+                    })
+
+                new_qa = [
+                    {"q": str(x.get("q", "")).strip()[:300], "a": str(x.get("a", "")).strip()[:2000]}
+                    for x in (body.get("extraQA", []) or [])
+                    if isinstance(x, dict) and str(x.get("q", "")).strip() and str(x.get("a", "")).strip()
+                ]
+                new_tree = [
+                    {
+                        "tier": str(x.get("tier", "补充追问")).strip()[:30],
+                        "q": str(x.get("q", "")).strip()[:300],
+                        "keyPoints": [str(kp).strip()[:80] for kp in (x.get("keyPoints") or [])[:6] if str(kp).strip()],
+                        "a": str(x.get("a", "")).strip()[:2000],
+                    }
+                    for x in (body.get("interviewTree", []) or [])
+                    if isinstance(x, dict) and str(x.get("q", "")).strip() and str(x.get("a", "")).strip()
+                ]
+                new_imgs = [
+                    {"type": "web", "path": str(im["path"]).strip(), "caption": str(im.get("caption", "补充配图")).strip()[:160]}
+                    for im in (body.get("extraImages", []) or [])
+                    if isinstance(im, dict) and str(im.get("path", "")).startswith(("./assets/", "assets/")) and ".." not in str(im.get("path", ""))
+                ]
+
+                custom_hit = next((cn for cn in state.get("customNodes", []) if cn["id"] == target_id), None)
+                if custom_hit is not None:
+                    rich = custom_hit.setdefault("rich", {})
+                    if new_secs:
+                        rich["deepSections"] = list(rich.get("deepSections", [])) + new_secs
+                    if new_qa:
+                        rich["interviewQA"] = list(rich.get("interviewQA", [])) + new_qa
+                    if new_tree:
+                        rich["interviewTree"] = list(rich.get("interviewTree", [])) + new_tree
+                    if new_imgs:
+                        rich["realImages"] = list(rich.get("realImages", [])) + new_imgs
+                    if isinstance(body.get("codeDiff"), dict) and body["codeDiff"].get("badCode"):
+                        rich["codeDiff"] = body["codeDiff"]
+                    if isinstance(body.get("blindDrill"), dict) and body["blindDrill"].get("buggyCode"):
+                        rich["blindDrill"] = body["blindDrill"]
+                else:
+                    ov = state.setdefault("nodeOverrides", {}).setdefault(target_id, {})
+                    if new_secs:
+                        ov["extraSections"] = list(ov.get("extraSections", [])) + new_secs
+                    if new_qa:
+                        ov["extraQA"] = list(ov.get("extraQA", [])) + new_qa
+                    if new_tree:
+                        ov["extraTree"] = list(ov.get("extraTree", [])) + new_tree
+                    if new_imgs:
+                        ov["extraImages"] = list(ov.get("extraImages", [])) + new_imgs
+                    if isinstance(body.get("codeDiff"), dict) and body["codeDiff"].get("badCode"):
+                        ov["extraDiff"] = body["codeDiff"]
+                    if isinstance(body.get("blindDrill"), dict) and body["blindDrill"].get("buggyCode"):
+                        ov["extraDrill"] = body["blindDrill"]
+
+                _schedule_srs(state, target_id, 48, kind="node", streak=0)
+                _bump_activity(state, 2)
+                save_user_state(state)
+                self._send_json({
+                    "ok": True,
+                    "mode": "append",
+                    "nodeId": target_id,
+                    "message": f"已无损追加到节点 {target_id} 并加入 48h 复习队列",
+                })
+                return
+
+            # mode == "new"
+            title = str(body.get("title", "") or "").strip()[:140]
+            if not title:
+                self._send_json({"error": "title required"}, 400)
+                return
+            chapters = catalog["chapters"] or [default_chapter_fallback()]
+            chapter_id = str(body.get("chapterId", "chap-4") or "chap-4")
+            chap = next((c for c in chapters if c["id"] == chapter_id), chapters[0])
+            custom_idx = len(state.get("customNodes", [])) + 1
+            freq = str(body.get("interviewFreq", "A") or "A").upper()
+            if freq not in ("S", "A", "B"):
+                freq = "A"
+            status_val = str(body.get("status", "partial") or "partial")
+            if status_val not in ("todo", "partial", "mastered"):
+                status_val = "partial"
+            prio = str(body.get("priority", "必会" if freq == "S" else "加分") or "必会")
+            intuition = str(body.get("intuition", "") or "").strip() or f"围绕「{title}」整理的反重力高密度笔记。"
+            story = str(body.get("storyIntro", "") or "").strip()
+            code_lang = str(body.get("codeLang", "python") or "python").strip()[:24]
+            code_example = str(body.get("codeExample", "") or body.get("codeSnippet", "") or "").strip()
+            deep_secs = [
+                {
+                    "title": str(s.get("title", "核心拆解")).strip()[:120],
+                    "body": str(s.get("body", "")).strip()[:4000],
+                    **({"bullets": [str(b).strip()[:300] for b in s["bullets"][:10] if str(b).strip()]} if isinstance(s.get("bullets"), list) and s["bullets"] else {}),
+                }
+                for s in (body.get("deepSections", []) or [])
+                if isinstance(s, dict) and (str(s.get("body", "")).strip() or s.get("bullets"))
+            ] or [{"title": "核心拆解与实战总结", "body": intuition}]
+            extra_imgs = [
+                {"type": "web", "path": str(im["path"]).strip(), "caption": str(im.get("caption", "笔记配图")).strip()[:160]}
+                for im in (body.get("extraImages", []) or [])
+                if isinstance(im, dict) and str(im.get("path", "")).startswith(("./assets/", "assets/")) and ".." not in str(im.get("path", ""))
+            ]
+            tree = [
+                {
+                    "tier": str(t.get("tier", "一面追问")).strip()[:30],
+                    "q": str(t.get("q", "")).strip()[:300],
+                    "keyPoints": [str(kp).strip()[:80] for kp in (t.get("keyPoints") or [])[:6] if str(kp).strip()],
+                    "a": str(t.get("a", "")).strip()[:2000],
+                }
+                for t in (body.get("interviewTree", []) or [])
+                if isinstance(t, dict) and str(t.get("q", "")).strip() and str(t.get("a", "")).strip()
+            ]
+            qa_list = [
+                {"q": str(x.get("q", "")).strip()[:300], "a": str(x.get("a", "")).strip()[:2000]}
+                for x in (body.get("extraQA", []) or [])
+                if isinstance(x, dict) and str(x.get("q", "")).strip() and str(x.get("a", "")).strip()
+            ] or ([{"q": t["q"], "a": t["a"]} for t in tree] if tree else [{"q": f"请 60 秒讲清「{title}」的底层机制与工程边界？", "a": intuition}])
+
+            new_node = {
+                "id": f"sync-{int(time.time() * 1000)}",
+                "code": f"同步.{custom_idx:02d}",
+                "title": title,
+                "status": status_val,
+                "priority": prio,
+                "interviewFreq": freq,
+                "partId": chap["partId"],
+                "chapterId": chap["id"],
+                "chapterTitle": chap["title"],
+                "week": chap["week"],
+                "section": "反重力同步与速记沉淀",
+                "color": chap["color"],
+                "sourceNote": str(body.get("sourceNote", "反重力对话结构化同步")).strip()[:120],
+                "userNote": str(body.get("userNote", "") or "").strip(),
+                "codeSnippet": code_example,
+                "labId": None,
+                "isCustom": True,
+                "rich": {
+                    "stars": f"★★★ {freq} 级同步精编",
+                    "readingMin": max(4, min(15, len(deep_secs) * 2 + 2)),
+                    "sourceBadge": "反重力同步精编",
+                    "storyIntro": story,
+                    "intuition": intuition,
+                    "realImages": extra_imgs,
+                    "svgDiagram": str(body.get("svgDiagram", "") or "").strip() or infer_diagram_for_chapter(chap),
+                    "deepSections": deep_secs,
+                    "comparison": None,
+                    "projectAnchor": f"沉淀自反重力学习会话 · 归档于 {chap['week']}，已自动排入 48h 间隔复习队列。",
+                    "codeLang": code_lang,
+                    "codeExample": code_example,
+                    "codeOutput": "",
+                    "codeDiff": body.get("codeDiff") if isinstance(body.get("codeDiff"), dict) and body["codeDiff"].get("badCode") else None,
+                    "blindDrill": body.get("blindDrill") if isinstance(body.get("blindDrill"), dict) and body["blindDrill"].get("buggyCode") else None,
+                    "interviewStandard": [x["q"] for x in qa_list],
+                    "interviewTree": tree,
+                    "interviewQA": qa_list,
+                },
+            }
+            ensure_v3_defaults_for_custom(new_node)
+            state.setdefault("customNodes", []).append(new_node)
+            _schedule_srs(state, new_node["id"], 48, kind="node", streak=0)
+            _bump_activity(state, 2)
+            save_user_state(state)
+            self._send_json({
+                "ok": True,
+                "mode": "new",
+                "nodeId": new_node["id"],
+                "node": new_node,
+                "message": f"已创建图解卡片「{title}」并加入 48h 复习队列",
+            })
+            return
 
         if route == "/api/asset/paste":
             raw_b64 = body.get("contentBase64", "")

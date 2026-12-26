@@ -1,0 +1,458 @@
+/**
+ * IssueLens 研习手账 V7 — Zero-Friction Quick Capture (⌘J), Daily 15-Min Focus,
+ * Antigravity Sync Guide, Handbook Exporter & Optional BYO-LLM Settings
+ */
+
+function escapeHtml(s) {
+  return String(s || "")
+    .replaceAll("&", "&amp;")
+    .replaceAll("<", "&lt;")
+    .replaceAll(">", "&gt;")
+    .replaceAll('"', "&quot;")
+    .replaceAll("'", "&#39;");
+}
+
+/**
+ * Compute the highest-ROI "Today's 15-Minute Study Path" dynamically from:
+ * 1) 48h SRS due / Hot 100 blind-code debt
+ * 2) Top priority unmastered S-tier (preferring real-interview gap or current week)
+ * 3) 3-Minute Mock Interviewer targeting weak radar
+ */
+export function renderDailyFocusHtml(appData) {
+  const { nodes = [], weakNodeIds = [], srsReviews = {}, hot100 = {} } = appData || {};
+  const nodeMap = new Map(nodes.map((n) => [n.id, n]));
+  const nowSec = Math.floor(Date.now() / 1000);
+
+  // Step 1: Due 48h SRS or Hot 100 reviewed blind-code
+  let step1 = {
+    kicker: "STEP 01 · 5 MIN · 防遗忘清账",
+    title: "Hot 100 盲敲 1 题清账",
+    sub: "把黄色「看解 AC」盲敲升级为绿色真过关",
+    cta: "去盲敲 →",
+    actionAttr: 'data-df-view="hot100"',
+    tone: "amber",
+  };
+  const hMap = hot100?.statusMap || {};
+  const dueHot = Object.entries(hMap).find(([, st]) => st === "reviewed");
+  const dueSrsEntry = Object.entries(srsReviews).find(([id, rec]) => rec && Number(rec.nextDueAt || 0) <= nowSec && nodeMap.has(id));
+  if (dueSrsEntry) {
+    const n = nodeMap.get(dueSrsEntry[0]);
+    step1 = {
+      kicker: "STEP 01 · 5 MIN · 48H 到期复测",
+      title: `${n.code} ${n.title}`,
+      sub: "间隔重复到期，脱稿复述一遍再点过关",
+      cta: "立即复测 →",
+      actionAttr: `data-df-note="${escapeHtml(n.id)}"`,
+      tone: "amber",
+    };
+  } else if (dueHot) {
+    step1 = {
+      kicker: "STEP 01 · 5 MIN · 48H 盲敲清账",
+      title: dueHot[0],
+      sub: "先看解过的题目 48h 内不看题解盲敲一遍",
+      cta: "去 Hot 100 打卡 →",
+      actionAttr: 'data-df-view="hot100"',
+      tone: "amber",
+    };
+  }
+
+  // Step 2: Top priority unmastered S-tier node (preferring W03/W04 or high-impact Market Gap!)
+  const sTodo = nodes.filter((n) => n.interviewFreq === "S" && n.status !== "mastered");
+  const priorityPick =
+    sTodo.find((n) => n.id === "kp-3.4.1") ||
+    sTodo.find((n) => n.isMarketGap) ||
+    sTodo[0] ||
+    nodes.find((n) => n.status !== "mastered") ||
+    nodes[0];
+  const step2 = priorityPick
+    ? {
+        kicker: `STEP 02 · 7 MIN · ${priorityPick.isMarketGap ? "S 级真题补漏" : "S 级高频必考"}`,
+        title: `${priorityPick.week} ${priorityPick.code} ${priorityPick.title}`,
+        sub: priorityPick.isMarketGap
+          ? "2025–2026 企业面经高频盲区，直接补齐大厂一面短板"
+          : "精读 4 步交互图解 + 红绿 Diff，并用反重力三连拷打验收",
+        cta: "进入精读 →",
+        actionAttr: `data-df-note="${escapeHtml(priorityPick.id)}"`,
+        tone: "cobalt",
+      }
+    : null;
+
+  // Step 3: 3-Min Mock Interviewer targeting weak radar
+  const weakCnt = weakNodeIds.length;
+  const step3 = {
+    kicker: "STEP 03 · 3 MIN · 反自嗨抽考",
+    title: weakCnt > 0 ? `复测 ${weakCnt} 项薄弱雷达节点` : "开启 1 轮 3 分钟模拟面试官",
+    sub: weakCnt > 0 ? "3 道连环追问 + 1 道代码找茬，把红点逐个打绿" : "拒绝假会：脱稿敲下核心关键词验证真实采分率",
+    cta: "开始抽考 →",
+    actionAttr: 'data-df-view="mock"',
+    tone: "sage",
+  };
+
+  const sMastered = nodes.filter((n) => n.interviewFreq === "S" && n.status === "mastered").length;
+  const sTotal = Math.max(1, nodes.filter((n) => n.interviewFreq === "S").length);
+  const gapCount = nodes.filter((n) => n.isMarketGap).length;
+
+  return `
+    <section class="daily-focus-strip reveal-on-scroll" aria-label="今日 15 分钟最短通关路径">
+      <div class="df-head">
+        <div>
+          <span class="eyebrow mono" style="margin-bottom:3px;">DAILY 15-MIN FOCUS · 拒绝假会最短闭环</span>
+          <h2 class="df-title">今日 15 分钟高回报通关路径</h2>
+        </div>
+        <div class="df-meta mono">
+          <span>S 级真考频掌握 <strong style="color:var(--sage);">${sMastered}/${sTotal}</strong></span>
+          <span>·</span>
+          <span>已注入 <strong>${gapCount}</strong> 篇 2025–2026 大厂面经补漏</span>
+          <button type="button" class="pill-action" id="df-open-capture">⚡ 速记入库 (⌘J)</button>
+        </div>
+      </div>
+
+      <div class="df-grid">
+        ${[step1, step2, step3]
+          .filter(Boolean)
+          .map(
+            (st) => `
+          <button type="button" class="df-card ${st.tone}" ${st.actionAttr}>
+            <span class="df-kicker mono">${escapeHtml(st.kicker)}</span>
+            <strong class="df-card-title">${escapeHtml(st.title)}</strong>
+            <span class="df-card-sub">${escapeHtml(st.sub)}</span>
+            <span class="df-card-cta mono">${escapeHtml(st.cta)}</span>
+          </button>`
+          )
+          .join("")}
+      </div>
+    </section>
+  `;
+}
+
+/**
+ * Build a ready-to-paste Antigravity 3-round grilling prompt for any study node
+ * (zero extra API cost — runs natively on the user's Antigravity subscription!).
+ */
+export function buildAntigravityGrillPrompt(node) {
+  const rich = node?.rich || {};
+  const freq = node?.interviewFreq || "A";
+  const kps = (rich.interviewTree || [])
+    .flatMap((t) => t.keyPoints || [])
+    .slice(0, 6)
+    .join(" / ");
+  return [
+    `请你扮演字节跳动/腾讯 2026 届「后端 + AI Agent 应用实习」一面/二面面试官，针对知识点【${node.week} ${node.code} ${node.title}】（${freq} 级考频）对我做严格的 3 轮递进拷打：`,
+    `1. 每次只问 1 题，等我作答后再挑刺并追问下一层（不要一次性剧透答案！）；`,
+    `2. 重点考核底层机制、并发/故障边界以及与我 IssueLens 项目的结合（参考采分方向：${kps || "底层原理 / 生产排坑 / 量化权衡"}）；`,
+    `3. 3 轮结束后按 0–100 分打分，如果发现我的知识盲区或补充案例，请直接用 issuelens-sync 技能以 mode="append" 追加保存到节点 ${node.id} 中！`,
+    `现在请出第 1 题。`,
+  ].join("\n");
+}
+
+export function buildAntigravityMockGradePrompt(q, draft) {
+  return [
+    `请你扮演字节跳动/腾讯资深「后端 + AI Agent 实习」面试官，严格批改下面这道模拟面试题的我的口述草稿：`,
+    `【原题】${q.prompt}`,
+    `【所属节点】${q.nodeId} (${q.nodeWeek} ${q.nodeCode} ${q.nodeTitle})`,
+    `【参考采分点】${(q.keyPoints || []).join(" / ")}`,
+    `【我的口述草稿】${draft || "（我刚口头回答了，请先按 3 层标准追问我检验是否真懂）"}`,
+    `请指出我漏掉的核心采分点或逻辑漏洞，给出 0–100 分，再顺着我的薄弱处追问 1 道二面深挖题；如果总结出新避坑点，可直接调用 issuelens-sync 技能追加到节点 ${q.nodeId}！`,
+  ].join("\n");
+}
+
+/**
+ * Initialize the Global ⌘J Quick Capture, Antigravity Sync & Optional AI Settings Modal.
+ */
+export function initQuickCaptureModal({ getAppData, apiPost, toast, onIngested, pasteImage }) {
+  const modal = document.getElementById("capture-modal");
+  if (!modal) return { open: () => {} };
+
+  const tabBtns = Array.from(modal.querySelectorAll("[data-cap-tab]"));
+  const panes = {
+    capture: modal.querySelector("#cap-pane-capture"),
+    sync: modal.querySelector("#cap-pane-sync"),
+    settings: modal.querySelector("#cap-pane-settings"),
+  };
+
+  const modeBtns = Array.from(modal.querySelectorAll("[data-cap-mode]"));
+  const chapField = modal.querySelector("#cap-chapter-field");
+  const targetField = modal.querySelector("#cap-target-field");
+  const chapSelect = modal.querySelector("#cap-chapter");
+  const freqSelect = modal.querySelector("#cap-freq");
+  const targetFilter = modal.querySelector("#cap-node-filter");
+  const targetSelect = modal.querySelector("#cap-target-node");
+  const titleInput = modal.querySelector("#cap-title");
+  const rawInput = modal.querySelector("#cap-raw-md");
+  const previewBox = modal.querySelector("#cap-preview-box");
+  const statusEl = modal.querySelector("#cap-status-msg");
+  const submitBtn = modal.querySelector("#btn-cap-submit");
+  const parseOfflineBtn = modal.querySelector("#btn-cap-parse-offline");
+  const parseAiBtn = modal.querySelector("#btn-cap-parse-ai");
+
+  const aiBaseInput = modal.querySelector("#set-ai-base");
+  const aiModelInput = modal.querySelector("#set-ai-model");
+  const aiKeyInput = modal.querySelector("#set-ai-key");
+  const aiMaskEl = modal.querySelector("#set-ai-mask");
+  const settingsForm = modal.querySelector("#cap-settings-form");
+
+  let capMode = "new"; // new | append
+  let structuredDraft = null;
+  let busy = false;
+
+  const setTab = (tabName) => {
+    tabBtns.forEach((b) => {
+      const act = b.dataset.capTab === tabName;
+      b.classList.toggle("active", act);
+      b.setAttribute("aria-selected", act ? "true" : "false");
+    });
+    Object.entries(panes).forEach(([k, el]) => {
+      if (el) el.hidden = k !== tabName;
+    });
+    if (tabName === "settings") loadSettings();
+  };
+
+  const setCapMode = (m) => {
+    capMode = m === "append" ? "append" : "new";
+    modeBtns.forEach((b) => {
+      const act = b.dataset.capMode === capMode;
+      b.classList.toggle("active", act);
+      b.setAttribute("aria-checked", act ? "true" : "false");
+    });
+    if (chapField) chapField.hidden = capMode !== "new";
+    if (targetField) targetField.hidden = capMode !== "append";
+  };
+
+  const populateSelects = (presetTargetId = "") => {
+    const data = getAppData();
+    if (!data) return;
+    if (chapSelect) {
+      chapSelect.innerHTML = (data.chapters || [])
+        .map((c) => `<option value="${escapeHtml(c.id)}">${escapeHtml(c.week)} · ${escapeHtml(c.title)}</option>`)
+        .join("");
+      chapSelect.value = "chap-4";
+    }
+    const renderNodes = (q = "") => {
+      const kw = q.trim().toLowerCase();
+      const matched = (data.nodes || []).filter(
+        (n) => !kw || `${n.week} ${n.code} ${n.title} ${n.id}`.toLowerCase().includes(kw)
+      );
+      if (targetSelect) {
+        targetSelect.innerHTML = matched
+          .slice(0, 160)
+          .map((n) => `<option value="${escapeHtml(n.id)}">${escapeHtml(n.week)} · ${escapeHtml(n.code)} ${escapeHtml(n.title.slice(0, 42))}</option>`)
+          .join("");
+        if (presetTargetId && matched.some((n) => n.id === presetTargetId)) {
+          targetSelect.value = presetTargetId;
+        }
+      }
+    };
+    renderNodes("");
+    if (targetFilter) {
+      targetFilter.value = "";
+      targetFilter.oninput = () => renderNodes(targetFilter.value);
+    }
+  };
+
+  const renderPreview = (st) => {
+    if (!previewBox) return;
+    if (!st) {
+      previewBox.hidden = true;
+      previewBox.innerHTML = "";
+      return;
+    }
+    const secs = Array.isArray(st.deepSections) ? st.deepSections : [];
+    const hasDiff = Boolean(st.codeDiff?.badCode);
+    const hasDrill = Boolean(st.blindDrill?.buggyCode);
+    const qaCnt = (st.interviewTree?.length || 0) + (st.extraQA?.length || 0);
+    previewBox.hidden = false;
+    previewBox.innerHTML = `
+      <div class="cap-prev-head mono">
+        <span>✓ 结构化预览就绪</span>
+        <span>${secs.length} 节拆解${hasDiff ? " · 红绿Diff" : ""}${hasDrill ? " · 代码找茬" : ""}${qaCnt ? ` · ${qaCnt} 道追问` : ""}</span>
+      </div>
+      <strong class="cap-prev-title">${escapeHtml(st.title || titleInput?.value || "反重力速记")}</strong>
+      ${st.intuition ? `<p class="cap-prev-int">${escapeHtml(st.intuition)}</p>` : ""}
+    `;
+  };
+
+  const loadSettings = async () => {
+    try {
+      const res = await fetch("/api/settings", { cache: "no-store" });
+      if (!res.ok) return;
+      const cfg = await res.json();
+      if (aiBaseInput) aiBaseInput.value = cfg.apiBase || "https://api.deepseek.com/v1";
+      if (aiModelInput) aiModelInput.value = cfg.model || "deepseek-chat";
+      if (aiKeyInput) aiKeyInput.value = "";
+      if (aiMaskEl) {
+        aiMaskEl.textContent = cfg.configured
+          ? `已保存本机 Key：${cfg.maskedKey}（留空保持不变，填新值覆盖）`
+          : "当前未配置（100% 离线模式 + 支持一键复制给反重力订阅免费批改）";
+      }
+    } catch {
+      // ignore
+    }
+  };
+
+  const runParse = async (useAI) => {
+    const rawText = (rawInput?.value || "").trim();
+    if (!rawText) {
+      toast("请先在下方粘贴反重力或 Gemini 聊天内容");
+      return;
+    }
+    if (busy) return;
+    busy = true;
+    if (statusEl) {
+      statusEl.hidden = false;
+      statusEl.textContent = useAI ? "正在调用可选 AI 模型提炼教材级 JSON（约 5–12 秒）..." : "正在离线智能拆解 Markdown 结构...";
+    }
+    try {
+      const out = await apiPost("/api/chat/parse", {
+        rawText,
+        title: titleInput?.value || "",
+        useAI,
+      });
+      structuredDraft = out.structured || null;
+      if (structuredDraft?.title && titleInput && !titleInput.value.trim()) {
+        titleInput.value = structuredDraft.title;
+      }
+      if (structuredDraft?.interviewFreq && freqSelect) {
+        freqSelect.value = structuredDraft.interviewFreq;
+      }
+      renderPreview(structuredDraft);
+      toast(useAI ? "✓ AI 教材级提炼完成，点击下方按钮立即入库" : "✓ 离线结构化解析完成");
+    } catch (err) {
+      toast(`解析提示：${err.message || "失败"}`);
+    } finally {
+      busy = false;
+      if (statusEl) statusEl.hidden = true;
+    }
+  };
+
+  const close = () => {
+    if (!busy) modal.hidden = true;
+  };
+
+  const open = (opts = {}) => {
+    structuredDraft = null;
+    renderPreview(null);
+    if (rawInput && !opts.keepText) rawInput.value = "";
+    if (titleInput && !opts.keepText) titleInput.value = "";
+    populateSelects(opts.targetNodeId || "");
+    setCapMode(opts.targetNodeId ? "append" : opts.mode || "new");
+    setTab(opts.tab || "capture");
+    modal.hidden = false;
+    setTimeout(() => (opts.tab === "settings" ? aiBaseInput?.focus() : rawInput?.focus()), 30);
+  };
+
+  tabBtns.forEach((b) => b.addEventListener("click", () => setTab(b.dataset.capTab)));
+  modeBtns.forEach((b) => b.addEventListener("click", () => setCapMode(b.dataset.capMode)));
+  modal.querySelector("#btn-close-capture")?.addEventListener("click", close);
+  modal.querySelector("#btn-cancel-capture")?.addEventListener("click", close);
+  modal.addEventListener("click", (e) => { if (e.target === modal) close(); });
+
+  parseOfflineBtn?.addEventListener("click", () => runParse(false));
+  parseAiBtn?.addEventListener("click", () => runParse(true));
+
+  // Clipboard image paste directly inside Quick Capture textarea!
+  rawInput?.addEventListener("paste", async (e) => {
+    const items = e.clipboardData?.items;
+    if (!items || !pasteImage) return;
+    for (const item of items) {
+      if (item.type && item.type.startsWith("image/")) {
+        const file = item.getAsFile();
+        if (!file) continue;
+        e.preventDefault();
+        toast("正在上传截图并插入速记...");
+        try {
+          const dataUrl = await new Promise((resolve, reject) => {
+            const reader = new FileReader();
+            reader.onload = () => resolve(String(reader.result || ""));
+            reader.onerror = () => reject(new Error("读取截图失败"));
+            reader.readAsDataURL(file);
+          });
+          const url = await pasteImage(dataUrl);
+          const md = `\n\n![聊天截图](${url})\n`;
+          const s = rawInput.selectionStart ?? rawInput.value.length;
+          const end = rawInput.selectionEnd ?? rawInput.value.length;
+          rawInput.value = rawInput.value.slice(0, s) + md + rawInput.value.slice(end);
+          toast("✓ 截图已插入速记内容");
+        } catch (err) {
+          toast(`贴图失败：${err.message || "请重试"}`);
+        }
+        return;
+      }
+    }
+  });
+
+  modal.querySelector("#cap-form")?.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    if (busy) return;
+    const rawMd = (rawInput?.value || "").trim();
+    if (!rawMd && !structuredDraft) {
+      toast("请粘贴反重力聊天内容后再入库");
+      return;
+    }
+    busy = true;
+    if (submitBtn) submitBtn.disabled = true;
+    try {
+      const payload = {
+        ...(structuredDraft || {}),
+        mode: capMode,
+        rawMarkdown: rawMd,
+        title: (titleInput?.value || "").trim() || structuredDraft?.title || "",
+        chapterId: chapSelect?.value || "chap-4",
+        targetNodeId: capMode === "append" ? targetSelect?.value || "" : "",
+        interviewFreq: freqSelect?.value || "A",
+      };
+      const out = await apiPost("/api/ingest/rich", payload);
+      modal.hidden = true;
+      toast(`✓ ${out.message || "已成功同步到研习手账"}`);
+      await onIngested?.(out.nodeId);
+    } catch (err) {
+      toast(`入库失败：${err.message || "请重试"}`);
+    } finally {
+      busy = false;
+      if (submitBtn) submitBtn.disabled = false;
+    }
+  });
+
+  settingsForm?.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    try {
+      const body = {
+        apiBase: aiBaseInput?.value || "",
+        model: aiModelInput?.value || "",
+      };
+      const rawKey = (aiKeyInput?.value || "").trim();
+      if (rawKey) body.apiKey = rawKey;
+      const out = await apiPost("/api/settings", body);
+      if (aiKeyInput) aiKeyInput.value = "";
+      if (aiMaskEl) {
+        aiMaskEl.textContent = out.configured
+          ? `✓ 已保存本机 Key：${out.maskedKey}`
+          : "已更新配置（当前未设置 Key）";
+      }
+      toast("✓ 可选 AI 配置已安全保存至本机 storage/secrets.json");
+    } catch (err) {
+      toast(`保存失败：${err.message || "请检查 URL"}`);
+    }
+  });
+
+  modal.querySelector("#btn-clear-ai-key")?.addEventListener("click", async () => {
+    try {
+      await apiPost("/api/settings", { apiKey: "" });
+      await loadSettings();
+      toast("已清除本机 API Key，切回 100% 离线模式");
+    } catch (err) {
+      toast(`清除失败：${err.message || "请重试"}`);
+    }
+  });
+
+  modal.querySelector("#btn-copy-skill-cmd")?.addEventListener("click", async () => {
+    const sample = "把我们刚才聊的知识点整理成教材级笔记，用 issuelens-sync 技能存入我的 IssueLens 研习手账（自动归入对应周次或追加到已有节点）。";
+    try {
+      await navigator.clipboard.writeText(sample);
+      toast("✓ 已复制反重力一键入库指令");
+    } catch {
+      toast("复制失败，请手动选中上方指令");
+    }
+  });
+
+  return { open, close };
+}

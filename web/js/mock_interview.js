@@ -8,6 +8,7 @@
  */
 
 import { highlightCode } from "./highlighter.js";
+import { buildAntigravityMockGradePrompt } from "./quick_capture.js";
 
 let activeTimerId = null;
 let mountEpoch = 0;
@@ -681,11 +682,18 @@ export function renderMockInterviewStudio(root, appData, actions, opts = {}) {
                           </div>`
                        : ""
                    }
-                   <div class="boss-answer" style="margin-bottom:20px;">
+                   <div class="boss-answer" style="margin-bottom:16px;">
                      ${renderParagraphs(q.answer)}
                    </div>
 
-                   <div class="mock-rate-label">如实自评本题口述表现（决定是否写入薄弱复测雷达）：</div>
+                   <!-- Mock 2.0: Antigravity Subscription Grilling OR Optional BYO-LLM Live Grader -->
+                   <div class="mock-ai-toolbar">
+                     <button type="button" class="pill-action" id="btn-mock-copy-agy">📋 复制给反重力订阅深度追问（0 费用）</button>
+                     <button type="button" class="pill-action" id="btn-mock-ai-grade">✨ 可选 AI 面试官逐句批改 &amp; 二面反问</button>
+                   </div>
+                   <div class="mock-ai-grade-box" id="mock-ai-grade-box" hidden></div>
+
+                   <div class="mock-rate-label" style="margin-top:16px;">如实自评本题口述表现（决定是否写入薄弱复测雷达）：</div>
                    <div class="mock-rate-grid">
                      <button type="button" class="mock-rate-btn fluent" data-rate="fluent">
                        <strong>流畅秒答</strong>
@@ -727,6 +735,49 @@ export function renderMockInterviewStudio(root, appData, actions, opts = {}) {
       if (box) recallDraft = box.value;
       revealed = true;
       renderActive();
+    });
+    root.querySelector("#btn-mock-copy-agy")?.addEventListener("click", () => {
+      actions.copyText?.(
+        buildAntigravityMockGradePrompt(q, recallDraft.trim()),
+        "✓ 已复制面试批改 Prompt！粘贴到反重力即可深度追问并回写薄弱点"
+      );
+    });
+    root.querySelector("#btn-mock-ai-grade")?.addEventListener("click", async (e) => {
+      const btn = e.currentTarget;
+      const box = root.querySelector("#mock-ai-grade-box");
+      if (!recallDraft.trim()) {
+        actions.toast?.("请先在翻牌前的速记框里敲下你的口述要点，或点左侧按钮直接粘贴到反重力口述追问");
+        return;
+      }
+      if (!actions.apiPost || !box) return;
+      btn.disabled = true;
+      btn.textContent = "正在调用面试官逐句批改...";
+      try {
+        const out = await actions.apiPost("/api/mock/ai-grade", {
+          question: q.prompt,
+          answer: q.answer,
+          keyPoints: q.keyPoints || [],
+          draft: recallDraft.trim(),
+        });
+        const g = out.grade || {};
+        box.hidden = false;
+        box.innerHTML = `
+          <div class="mag-top mono">
+            <span>AI 面试官实战评分：<strong style="color:${Number(g.score || 0) >= 80 ? "var(--sage)" : "var(--amber)"};">${escapeHtml(String(g.score ?? "--"))} / 100</strong></span>
+            <span>判定：${escapeHtml(g.verdict || "")}</span>
+          </div>
+          ${g.strengths ? `<p><strong>答对亮点：</strong>${escapeHtml(g.strengths)}</p>` : ""}
+          ${g.gaps ? `<p><strong>扣分与漏洞：</strong>${escapeHtml(g.gaps)}</p>` : ""}
+          ${g.followupQuestion ? `<div class="mag-follow"><strong>现场二面追问：</strong>${escapeHtml(g.followupQuestion)}${g.followupHint ? `<div class="mag-hint">满分方向：${escapeHtml(g.followupHint)}</div>` : ""}</div>` : ""}
+        `;
+      } catch (err) {
+        box.hidden = false;
+        box.innerHTML = `<div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;"><span>${escapeHtml(err.message || "未配置可选 AI Key")}</span><button type="button" class="pill-action" id="btn-open-ai-settings">去配置可选 Key →</button></div>`;
+        box.querySelector("#btn-open-ai-settings")?.addEventListener("click", () => actions.openQuickCapture?.({ tab: "settings" }));
+      } finally {
+        btn.disabled = false;
+        btn.textContent = "✨ 可选 AI 面试官逐句批改 & 二面反问";
+      }
     });
     root.querySelectorAll("[data-rate]").forEach((btn) => {
       btn.addEventListener("click", () => {
