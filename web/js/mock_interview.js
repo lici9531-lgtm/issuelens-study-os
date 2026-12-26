@@ -348,7 +348,7 @@ export function renderMockInterviewStudio(root, appData, actions, opts = {}) {
         id: "all",
         kicker: "FULL 12-WEEK STRESS",
         title: "全 12 周随机高压模拟",
-        desc: "覆盖后端底座、混合检索、Redis/ARQ、受控 Agent、评测部署与 Hot 100 全量 142 篇真题库。",
+        desc: `覆盖后端底座、混合检索、Redis/ARQ、受控 Agent、评测部署与 Hot 100 全量 ${nodes.length} 篇真题库。`,
         meta: `${nodes.length} 题池`,
         disabled: false,
       }
@@ -687,6 +687,14 @@ export function renderMockInterviewStudio(root, appData, actions, opts = {}) {
                    </div>
 
                    <!-- Mock 2.0: Antigravity Subscription Grilling OR Optional BYO-LLM Live Grader -->
+                   ${
+                     !draftClean
+                       ? `<label class="field" style="margin-bottom:10px;">
+                            <span class="field-lbl">补充你的口述草稿（选填：填完可直接请 AI 面试官逐句打分 &amp; 生成二面反问）</span>
+                            <textarea id="mock-revealed-draft" rows="2" placeholder="敲下 2–3 句你的真实作答思路，再点下方批改或复制给反重力..."></textarea>
+                          </label>`
+                       : ""
+                   }
                    <div class="mock-ai-toolbar">
                      <button type="button" class="pill-action" id="btn-mock-copy-agy">📋 复制给反重力订阅深度追问（0 费用）</button>
                      <button type="button" class="pill-action" id="btn-mock-ai-grade">✨ 可选 AI 面试官逐句批改 &amp; 二面反问</button>
@@ -718,6 +726,9 @@ export function renderMockInterviewStudio(root, appData, actions, opts = {}) {
     root.querySelector("#mock-recall-draft")?.addEventListener("input", (e) => {
       recallDraft = e.target.value;
     });
+    root.querySelector("#mock-revealed-draft")?.addEventListener("input", (e) => {
+      recallDraft = e.target.value;
+    });
     root.querySelector("#btn-mock-pause")?.addEventListener("click", (e) => {
       paused = !paused;
       e.currentTarget.textContent = paused ? "继续计时" : "暂停";
@@ -746,7 +757,8 @@ export function renderMockInterviewStudio(root, appData, actions, opts = {}) {
       const btn = e.currentTarget;
       const box = root.querySelector("#mock-ai-grade-box");
       if (!recallDraft.trim()) {
-        actions.toast?.("请先在翻牌前的速记框里敲下你的口述要点，或点左侧按钮直接粘贴到反重力口述追问");
+        actions.toast?.("请先在上方草稿框里敲下 2–3 句你的口述要点，或点左侧按钮直接粘贴到反重力追问");
+        root.querySelector("#mock-revealed-draft")?.focus();
         return;
       }
       if (!actions.apiPost || !box) return;

@@ -1,0 +1,15 @@
+.git
+.gitignore
+.env
+__pycache__
+*.pyc
+*.pyo
+.pytest_cache
+storage/secrets.json
+storage/.session_secret
+storage/user_state.json
+storage/*.bak
+storage/.bundle_staging
+storage/.bundle_old
+storage/imported_docs/*
+web/assets/imported/*

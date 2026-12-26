@@ -12,6 +12,41 @@ function escapeHtml(s) {
     .replaceAll("'", "&#39;");
 }
 
+function cleanChapTitle(raw) {
+  return String(raw || "").replace(/^(第\s*\d+\s*章)\s*/, "$1 ");
+}
+
+/**
+ * Copy text reliably on both localhost/HTTPS (Clipboard API) and non-HTTPS LAN/Tailscale HTTP (execCommand fallback).
+ */
+export async function copyTextWithFallback(text) {
+  const str = String(text || "");
+  if (navigator.clipboard && typeof navigator.clipboard.writeText === "function") {
+    try {
+      await navigator.clipboard.writeText(str);
+      return true;
+    } catch {
+      // fall through to legacy textarea fallback
+    }
+  }
+  try {
+    const ta = document.createElement("textarea");
+    ta.value = str;
+    ta.setAttribute("readonly", "");
+    ta.style.position = "fixed";
+    ta.style.top = "-9999px";
+    ta.style.left = "-9999px";
+    document.body.appendChild(ta);
+    ta.focus();
+    ta.select();
+    const ok = document.execCommand("copy");
+    document.body.removeChild(ta);
+    return Boolean(ok);
+  } catch {
+    return false;
+  }
+}
+
 /**
  * Compute the highest-ROI "Today's 15-Minute Study Path" dynamically from:
  * 1) 48h SRS due / Hot 100 blind-code debt
@@ -33,10 +68,15 @@ export function renderDailyFocusHtml(appData) {
     tone: "amber",
   };
   const hMap = hot100?.statusMap || {};
-  const dueHot = Object.entries(hMap).find(([, st]) => st === "reviewed");
-  const dueSrsEntry = Object.entries(srsReviews).find(([id, rec]) => rec && Number(rec.nextDueAt || 0) <= nowSec && nodeMap.has(id));
-  if (dueSrsEntry) {
-    const n = nodeMap.get(dueSrsEntry[0]);
+  const dueSrsNode = Object.entries(srsReviews).find(([id, rec]) => rec && Number(rec.nextDueAt || 0) <= nowSec && nodeMap.has(id));
+  const dueSrsHot = Object.entries(srsReviews).find(([id, rec]) => rec && Number(rec.nextDueAt || 0) <= nowSec && hMap[id] === "reviewed");
+  const dueHot = Object.entries(hMap).find(([id, st]) => {
+    if (st !== "reviewed") return false;
+    const rec = srsReviews[id];
+    return !rec || Number(rec.nextDueAt || 0) <= nowSec;
+  });
+  if (dueSrsNode) {
+    const n = nodeMap.get(dueSrsNode[0]);
     step1 = {
       kicker: "STEP 01 · 5 MIN · 48H 到期复测",
       title: `${n.code} ${n.title}`,
@@ -45,11 +85,12 @@ export function renderDailyFocusHtml(appData) {
       actionAttr: `data-df-note="${escapeHtml(n.id)}"`,
       tone: "amber",
     };
-  } else if (dueHot) {
+  } else if (dueSrsHot || dueHot) {
+    const hotTitle = dueSrsHot ? dueSrsHot[0] : dueHot[0];
     step1 = {
       kicker: "STEP 01 · 5 MIN · 48H 盲敲清账",
-      title: dueHot[0],
-      sub: "先看解过的题目 48h 内不看题解盲敲一遍",
+      title: hotTitle,
+      sub: "先看解过的题目已到 48h 盲敲节点，不看题解手写一遍",
       cta: "去 Hot 100 打卡 →",
       actionAttr: 'data-df-view="hot100"',
       tone: "amber",
@@ -159,9 +200,9 @@ export function buildAntigravityMockGradePrompt(q, draft) {
 /**
  * Initialize the Global ⌘J Quick Capture, Antigravity Sync & Optional AI Settings Modal.
  */
-export function initQuickCaptureModal({ getAppData, apiPost, toast, onIngested, pasteImage }) {
+export function initQuickCaptureModal({ getAppData, apiPost, toast, onIngested, pasteImage, onLogout }) {
   const modal = document.getElementById("capture-modal");
-  if (!modal) return { open: () => {} };
+  if (!modal) return { open: () => {}, close: () => {}, isOpen: () => false };
 
   const tabBtns = Array.from(modal.querySelectorAll("[data-cap-tab]"));
   const panes = {
@@ -190,10 +231,13 @@ export function initQuickCaptureModal({ getAppData, apiPost, toast, onIngested, 
   const aiKeyInput = modal.querySelector("#set-ai-key");
   const aiMaskEl = modal.querySelector("#set-ai-mask");
   const settingsForm = modal.querySelector("#cap-settings-form");
+  const logoutRow = modal.querySelector("#cap-logout-row");
+  const logoutBtn = modal.querySelector("#btn-auth-logout");
 
   let capMode = "new"; // new | append
   let structuredDraft = null;
   let busy = false;
+  let lastFocus = null;
 
   const setTab = (tabName) => {
     tabBtns.forEach((b) => {
@@ -223,9 +267,9 @@ export function initQuickCaptureModal({ getAppData, apiPost, toast, onIngested, 
     if (!data) return;
     if (chapSelect) {
       chapSelect.innerHTML = (data.chapters || [])
-        .map((c) => `<option value="${escapeHtml(c.id)}">${escapeHtml(c.week)} · ${escapeHtml(c.title)}</option>`)
+        .map((c) => `<option value="${escapeHtml(c.id)}">${escapeHtml(c.week)} · ${escapeHtml(cleanChapTitle(c.title))}</option>`)
         .join("");
-      chapSelect.value = "chap-4";
+      chapSelect.value = (data.chapters || []).some((c) => c.id === "chap-4") ? "chap-4" : (data.chapters?.[0]?.id || "");
     }
     const renderNodes = (q = "") => {
       const kw = q.trim().toLowerCase();
@@ -233,10 +277,11 @@ export function initQuickCaptureModal({ getAppData, apiPost, toast, onIngested, 
         (n) => !kw || `${n.week} ${n.code} ${n.title} ${n.id}`.toLowerCase().includes(kw)
       );
       if (targetSelect) {
-        targetSelect.innerHTML = matched
-          .slice(0, 160)
-          .map((n) => `<option value="${escapeHtml(n.id)}">${escapeHtml(n.week)} · ${escapeHtml(n.code)} ${escapeHtml(n.title.slice(0, 42))}</option>`)
-          .join("");
+        targetSelect.innerHTML = matched.length
+          ? matched
+              .map((n) => `<option value="${escapeHtml(n.id)}">${escapeHtml(n.week)} · ${escapeHtml(n.code)} ${escapeHtml(n.title.slice(0, 44))}</option>`)
+              .join("")
+          : `<option value="">未找到匹配知识点</option>`;
         if (presetTargetId && matched.some((n) => n.id === presetTargetId)) {
           targetSelect.value = presetTargetId;
         }
@@ -284,6 +329,7 @@ export function initQuickCaptureModal({ getAppData, apiPost, toast, onIngested, 
           ? `已保存本机 Key：${cfg.maskedKey}（留空保持不变，填新值覆盖）`
           : "当前未配置（100% 离线模式 + 支持一键复制给反重力订阅免费批改）";
       }
+      if (logoutRow) logoutRow.hidden = !cfg.authRequired;
     } catch {
       // ignore
     }
@@ -325,20 +371,35 @@ export function initQuickCaptureModal({ getAppData, apiPost, toast, onIngested, 
   };
 
   const close = () => {
-    if (!busy) modal.hidden = true;
+    if (!busy && !modal.hidden) {
+      modal.hidden = true;
+      lastFocus?.focus?.();
+    }
   };
 
+  const isOpen = () => !modal.hidden;
+
   const open = (opts = {}) => {
-    structuredDraft = null;
-    renderPreview(null);
-    if (rawInput && !opts.keepText) rawInput.value = "";
-    if (titleInput && !opts.keepText) titleInput.value = "";
+    lastFocus = document.activeElement;
+    if (!opts.keepText) {
+      structuredDraft = null;
+      renderPreview(null);
+      if (rawInput) rawInput.value = "";
+      if (titleInput) titleInput.value = "";
+    }
     populateSelects(opts.targetNodeId || "");
     setCapMode(opts.targetNodeId ? "append" : opts.mode || "new");
     setTab(opts.tab || "capture");
     modal.hidden = false;
     setTimeout(() => (opts.tab === "settings" ? aiBaseInput?.focus() : rawInput?.focus()), 30);
   };
+
+  rawInput?.addEventListener("input", () => {
+    if (structuredDraft) {
+      structuredDraft = null;
+      renderPreview(null);
+    }
+  });
 
   tabBtns.forEach((b) => b.addEventListener("click", () => setTab(b.dataset.capTab)));
   modeBtns.forEach((b) => b.addEventListener("click", () => setCapMode(b.dataset.capMode)));
@@ -371,6 +432,8 @@ export function initQuickCaptureModal({ getAppData, apiPost, toast, onIngested, 
           const s = rawInput.selectionStart ?? rawInput.value.length;
           const end = rawInput.selectionEnd ?? rawInput.value.length;
           rawInput.value = rawInput.value.slice(0, s) + md + rawInput.value.slice(end);
+          structuredDraft = null;
+          renderPreview(null);
           toast("✓ 截图已插入速记内容");
         } catch (err) {
           toast(`贴图失败：${err.message || "请重试"}`);
@@ -444,15 +507,22 @@ export function initQuickCaptureModal({ getAppData, apiPost, toast, onIngested, 
     }
   });
 
-  modal.querySelector("#btn-copy-skill-cmd")?.addEventListener("click", async () => {
-    const sample = "把我们刚才聊的知识点整理成教材级笔记，用 issuelens-sync 技能存入我的 IssueLens 研习手账（自动归入对应周次或追加到已有节点）。";
+  logoutBtn?.addEventListener("click", async () => {
     try {
-      await navigator.clipboard.writeText(sample);
-      toast("✓ 已复制反重力一键入库指令");
-    } catch {
-      toast("复制失败，请手动选中上方指令");
+      await apiPost("/api/auth/logout", {});
+      modal.hidden = true;
+      toast("已安全退出当前设备登录");
+      await onLogout?.();
+    } catch (err) {
+      toast(`退出失败：${err.message || "请重试"}`);
     }
   });
 
-  return { open, close };
+  modal.querySelector("#btn-copy-skill-cmd")?.addEventListener("click", async () => {
+    const sample = "把我们刚才聊的知识点整理成教材级笔记，用 issuelens-sync 技能存入我的 IssueLens 研习手账（自动归入对应周次或追加到已有节点）。";
+    const ok = await copyTextWithFallback(sample);
+    toast(ok ? "✓ 已复制反重力一键入库指令" : "复制失败，请手动选中上方指令");
+  });
+
+  return { open, close, isOpen };
 }

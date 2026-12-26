@@ -20,6 +20,12 @@ function escapeHtml(s) {
     .replaceAll("'", "&#39;");
 }
 
+function fmtStepperCaption(s) {
+  return escapeHtml(s)
+    .replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>")
+    .replace(/`([^`]+)`/g, "<code>$1</code>");
+}
+
 function prefersReducedMotion() {
   return typeof window !== "undefined" && window.matchMedia?.("(prefers-reduced-motion: reduce)")?.matches;
 }
@@ -400,7 +406,7 @@ export function mountStepperWidget(host, stepperData) {
             <strong class="stepper-cap-label">${escapeHtml(step.label || `Step ${cur + 1}`)}</strong>
             ${step.metric ? `<span class="stepper-metric mono">${escapeHtml(step.metric)}</span>` : ""}
           </div>
-          <p class="stepper-cap-text">${escapeHtml(step.caption || "")}</p>
+          <p class="stepper-cap-text">${fmtStepperCaption(step.caption || "")}</p>
         </div>
 
         <div class="stepper-controls">

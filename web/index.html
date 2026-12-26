@@ -7,6 +7,7 @@
   <title>IssueLens 研习手账 — 后端 × AI Agent 互动图解工程书</title>
   <link rel="manifest" href="./manifest.json" />
   <link rel="icon" href="./assets/app-icon.svg" type="image/svg+xml" />
+  <link rel="apple-touch-icon" href="./assets/app-icon-192.png" />
   <link rel="stylesheet" href="./css/editorial.css" />
 </head>
 <body>
@@ -18,7 +19,7 @@
           <span class="brand-seal">研</span>
           <span class="brand-title-wrap">
             <strong class="brand-title">IssueLens</strong>
-            <span class="brand-sub mono" id="nav-progress-pill">37/142 · 26%</span>
+            <span class="brand-sub mono" id="nav-progress-pill">37/158 · 23%</span>
           </span>
         </button>
       </div>
@@ -26,7 +27,7 @@
       <nav class="topnav-tabs" id="topnav-tabs" aria-label="主导航">
         <span class="nav-sliding-pill" id="nav-sliding-pill" aria-hidden="true"></span>
         <button type="button" class="nav-tab active" data-view="home">书阁</button>
-        <button type="button" class="nav-tab" data-view="handbook">目录 <span class="nav-cnt mono" id="nav-cnt-nodes">142</span></button>
+        <button type="button" class="nav-tab" data-view="handbook">目录 <span class="nav-cnt mono" id="nav-cnt-nodes">158</span></button>
         <button type="button" class="nav-tab" data-view="mock">面试官 <span class="nav-badge-dot" id="nav-weak-dot" data-weak-dot hidden></span></button>
         <button type="button" class="nav-tab" data-view="labs">实验室</button>
         <button type="button" class="nav-tab" data-view="library">原稿 <span class="nav-cnt mono" id="nav-cnt-docs">24</span></button>
@@ -255,6 +256,7 @@
         <button type="button" role="tab" aria-selected="false" class="cap-tab-btn" data-cap-tab="settings">⚙ 可选 AI 面试官设置</button>
       </div>
 
+      <div class="cap-body-scroll">
       <!-- TAB 1: Zero-Friction Chat Capture -->
       <div id="cap-pane-capture">
         <form id="cap-form" class="sheet-form">
@@ -372,6 +374,11 @@
             <button type="submit" class="btn-solid">保存本机可选配置</button>
           </div>
         </form>
+        <div id="cap-logout-row" style="margin-top:16px;padding-top:14px;border-top:1px solid var(--border);display:flex;align-items:center;justify-content:space-between;gap:12px;" hidden>
+          <span style="font-size:12.5px;color:var(--ink-secondary);">当前设备已开启私人密码锁保护</span>
+          <button type="button" class="btn-outline" id="btn-auth-logout" style="color:var(--rose);border-color:var(--rose-border);">退出登录</button>
+        </div>
+      </div>
       </div>
     </div>
   </div>

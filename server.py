@@ -42,12 +42,18 @@ from v7_engine import (
     ai_grade_mock_answer,
     ai_structure_chat_note,
     build_markdown_export,
+    check_login_rate_limit,
     check_request_auth,
+    clear_login_failures,
     is_auth_enabled,
+    is_safe_web_image_path,
     load_ai_settings,
     make_session_token,
     mask_api_key,
     parse_chat_markdown,
+    record_login_failure,
+    sanitize_blind_drill,
+    sanitize_code_diff,
     save_ai_settings,
     verify_login_password,
 )
@@ -644,8 +650,10 @@ def apply_overrides_to_node(node: dict[str, Any], ov: dict[str, Any]) -> None:
         node["interviewFreq"] = ov["interviewFreq"]
     if "extraImages" in ov:
         node["rich"]["realImages"] = list(node["rich"].get("realImages", [])) + list(ov["extraImages"])
-    if "extraSections" in ov:
+    if "extraSections" in ov and ov["extraSections"]:
         node["rich"]["deepSections"] = list(node["rich"].get("deepSections", [])) + list(ov["extraSections"])
+        node["hasAppendedNotes"] = True
+        node["appendedSections"] = list(ov["extraSections"])
     if "extraQA" in ov:
         node["rich"]["interviewQA"] = list(node["rich"].get("interviewQA", [])) + list(ov["extraQA"])
     if "extraTree" in ov:
@@ -874,6 +882,17 @@ class StudyHandbookHandler(BaseHTTPRequestHandler):
     def log_message(self, format: str, *args: Any) -> None:
         return
 
+    def _is_https_request(self) -> bool:
+        xfp = str(self.headers.get("X-Forwarded-Proto", "") or "")
+        first_proto = xfp.split(",")[0].strip().lower()
+        return first_proto == "https"
+
+    def _client_ip(self) -> str:
+        xff = str(self.headers.get("X-Forwarded-For", "") or "")
+        if xff:
+            return xff.split(",")[0].strip()[:64]
+        return str(self.client_address[0]) if self.client_address else "unknown"
+
     def _send_json(self, data: Any, status: int = 200) -> None:
         raw = json.dumps(data, ensure_ascii=False).encode("utf-8")
         self.send_response(status)
@@ -1072,7 +1091,7 @@ class StudyHandbookHandler(BaseHTTPRequestHandler):
         if route == "/api/asset":
             rel_path = qs.get("path", [""])[0]
             target = safe_study_path(rel_path)
-            if not target:
+            if not target or target.suffix.lower() not in (".png", ".jpg", ".jpeg", ".webp", ".gif", ".svg"):
                 self.send_error(404, "Asset not found")
                 return
             ctype, _ = mimetypes.guess_type(str(target))
@@ -1080,13 +1099,21 @@ class StudyHandbookHandler(BaseHTTPRequestHandler):
             self.send_response(200)
             self.send_header("Content-Type", ctype or "application/octet-stream")
             self.send_header("Content-Length", str(len(data)))
-            self.send_header("Cache-Control", "public, max-age=3600")
+            self.send_header("X-Content-Type-Options", "nosniff")
+            if target.suffix.lower() == ".svg":
+                self.send_header("Content-Security-Policy", "default-src 'none'; sandbox")
+            self.send_header("Cache-Control", "private, max-age=3600" if is_auth_enabled() else "public, max-age=3600")
             self.end_headers()
             self.wfile.write(data)
             return
 
         if route.startswith("/api/"):
             self._send_json({"error": "Not found"}, 404)
+            return
+
+        # Gate private pasted/extracted user assets behind auth when multi-device auth is enabled
+        if (route.startswith("/assets/imported/") or route.startswith("/assets/pdf_figs/")) and not check_request_auth(self.headers):
+            self.send_error(401, "Unauthorized")
             return
 
         # Static web files (proper 404 for missing assets/files, SPA fallback only for extensionless routes!)
@@ -1110,7 +1137,11 @@ class StudyHandbookHandler(BaseHTTPRequestHandler):
         self.send_response(200)
         self.send_header("Content-Type", ctype or "application/octet-stream")
         self.send_header("Content-Length", str(len(data)))
-        self.send_header("Cache-Control", "no-store")
+        self.send_header("X-Content-Type-Options", "nosniff")
+        if route.startswith("/assets/imported/") or route.startswith("/assets/pdf_figs/"):
+            self.send_header("Cache-Control", "private, max-age=3600" if is_auth_enabled() else "no-store")
+        else:
+            self.send_header("Cache-Control", "no-store")
         self.end_headers()
         self.wfile.write(data)
 
@@ -1126,16 +1157,22 @@ class StudyHandbookHandler(BaseHTTPRequestHandler):
             if not is_auth_enabled():
                 self._send_json({"ok": True, "authRequired": False})
                 return
+            cip = self._client_ip()
+            if not check_login_rate_limit(cip):
+                self._send_json({"error": "登录尝试过于频繁，请 5 分钟后再试"}, 429)
+                return
             password = str(body.get("password", "") or "")
             if not verify_login_password(password):
+                record_login_failure(cip)
                 self._send_json({"error": "密码错误，请重试"}, 401)
                 return
+            clear_login_failures(cip)
             tok = make_session_token()
             raw = json.dumps({"ok": True, "authenticated": True}).encode("utf-8")
             self.send_response(200)
             self.send_header("Content-Type", "application/json; charset=utf-8")
             self.send_header("Content-Length", str(len(raw)))
-            secure_attr = "; Secure" if self.headers.get("X-Forwarded-Proto", "").lower() == "https" else ""
+            secure_attr = "; Secure" if self._is_https_request() else ""
             self.send_header("Set-Cookie", f"issuelens_auth={tok}; Path=/; HttpOnly; SameSite=Lax; Max-Age=1209600{secure_attr}")
             self.end_headers()
             self.wfile.write(raw)
@@ -1146,7 +1183,8 @@ class StudyHandbookHandler(BaseHTTPRequestHandler):
             self.send_response(200)
             self.send_header("Content-Type", "application/json; charset=utf-8")
             self.send_header("Content-Length", str(len(raw)))
-            self.send_header("Set-Cookie", "issuelens_auth=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0")
+            secure_attr = "; Secure" if self._is_https_request() else ""
+            self.send_header("Set-Cookie", f"issuelens_auth=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0{secure_attr}")
             self.end_headers()
             self.wfile.write(raw)
             return
@@ -1259,8 +1297,10 @@ class StudyHandbookHandler(BaseHTTPRequestHandler):
                 new_imgs = [
                     {"type": "web", "path": str(im["path"]).strip(), "caption": str(im.get("caption", "补充配图")).strip()[:160]}
                     for im in (body.get("extraImages", []) or [])
-                    if isinstance(im, dict) and str(im.get("path", "")).startswith(("./assets/", "assets/")) and ".." not in str(im.get("path", ""))
+                    if isinstance(im, dict) and is_safe_web_image_path(str(im.get("path", "")))
                 ]
+                clean_diff = sanitize_code_diff(body.get("codeDiff"))
+                clean_drill = sanitize_blind_drill(body.get("blindDrill"))
 
                 custom_hit = next((cn for cn in state.get("customNodes", []) if cn["id"] == target_id), None)
                 if custom_hit is not None:
@@ -1273,10 +1313,10 @@ class StudyHandbookHandler(BaseHTTPRequestHandler):
                         rich["interviewTree"] = list(rich.get("interviewTree", [])) + new_tree
                     if new_imgs:
                         rich["realImages"] = list(rich.get("realImages", [])) + new_imgs
-                    if isinstance(body.get("codeDiff"), dict) and body["codeDiff"].get("badCode"):
-                        rich["codeDiff"] = body["codeDiff"]
-                    if isinstance(body.get("blindDrill"), dict) and body["blindDrill"].get("buggyCode"):
-                        rich["blindDrill"] = body["blindDrill"]
+                    if clean_diff:
+                        rich["codeDiff"] = clean_diff
+                    if clean_drill:
+                        rich["blindDrill"] = clean_drill
                 else:
                     ov = state.setdefault("nodeOverrides", {}).setdefault(target_id, {})
                     if new_secs:
@@ -1287,10 +1327,10 @@ class StudyHandbookHandler(BaseHTTPRequestHandler):
                         ov["extraTree"] = list(ov.get("extraTree", [])) + new_tree
                     if new_imgs:
                         ov["extraImages"] = list(ov.get("extraImages", [])) + new_imgs
-                    if isinstance(body.get("codeDiff"), dict) and body["codeDiff"].get("badCode"):
-                        ov["extraDiff"] = body["codeDiff"]
-                    if isinstance(body.get("blindDrill"), dict) and body["blindDrill"].get("buggyCode"):
-                        ov["extraDrill"] = body["blindDrill"]
+                    if clean_diff:
+                        ov["extraDiff"] = clean_diff
+                    if clean_drill:
+                        ov["extraDrill"] = clean_drill
 
                 _schedule_srs(state, target_id, 48, kind="node", streak=0)
                 _bump_activity(state, 2)
@@ -1335,7 +1375,7 @@ class StudyHandbookHandler(BaseHTTPRequestHandler):
             extra_imgs = [
                 {"type": "web", "path": str(im["path"]).strip(), "caption": str(im.get("caption", "笔记配图")).strip()[:160]}
                 for im in (body.get("extraImages", []) or [])
-                if isinstance(im, dict) and str(im.get("path", "")).startswith(("./assets/", "assets/")) and ".." not in str(im.get("path", ""))
+                if isinstance(im, dict) and is_safe_web_image_path(str(im.get("path", "")))
             ]
             tree = [
                 {
@@ -1351,7 +1391,11 @@ class StudyHandbookHandler(BaseHTTPRequestHandler):
                 {"q": str(x.get("q", "")).strip()[:300], "a": str(x.get("a", "")).strip()[:2000]}
                 for x in (body.get("extraQA", []) or [])
                 if isinstance(x, dict) and str(x.get("q", "")).strip() and str(x.get("a", "")).strip()
-            ] or ([{"q": t["q"], "a": t["a"]} for t in tree] if tree else [{"q": f"请 60 秒讲清「{title}」的底层机制与工程边界？", "a": intuition}])
+            ]
+            if not qa_list and not tree:
+                qa_list = [{"q": f"请 60 秒讲清「{title}」的底层机制与工程边界？", "a": intuition}]
+            clean_diff = sanitize_code_diff(body.get("codeDiff"))
+            clean_drill = sanitize_blind_drill(body.get("blindDrill"))
 
             new_node = {
                 "id": f"sync-{int(time.time() * 1000)}",
@@ -1385,9 +1429,9 @@ class StudyHandbookHandler(BaseHTTPRequestHandler):
                     "codeLang": code_lang,
                     "codeExample": code_example,
                     "codeOutput": "",
-                    "codeDiff": body.get("codeDiff") if isinstance(body.get("codeDiff"), dict) and body["codeDiff"].get("badCode") else None,
-                    "blindDrill": body.get("blindDrill") if isinstance(body.get("blindDrill"), dict) and body["blindDrill"].get("buggyCode") else None,
-                    "interviewStandard": [x["q"] for x in qa_list],
+                    "codeDiff": clean_diff,
+                    "blindDrill": clean_drill,
+                    "interviewStandard": [intuition],
                     "interviewTree": tree,
                     "interviewQA": qa_list,
                 },

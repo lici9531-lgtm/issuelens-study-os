@@ -11,6 +11,20 @@ from __future__ import annotations
 from typing import Any
 
 
+def _clean_plain_caption(text: str, limit: int = 124) -> str:
+    """Strip inline markdown cleanly and truncate on a natural boundary without cutting mid-token."""
+    s = str(text or "").strip().split("\n")[0]
+    s = s.replace("**", "").replace("`", "").strip()
+    if len(s) <= limit:
+        return s
+    cut = s[:limit]
+    for sep in ("。", "；", "！", "，", " "):
+        idx = cut.rfind(sep)
+        if idx >= int(limit * 0.55):
+            return cut[: idx + (0 if sep == " " else 1)].strip()
+    return cut.rstrip("（(：:、,") + "…"
+
+
 def _gap_node(
     *,
     nid: str,
@@ -34,6 +48,7 @@ def _gap_node(
     tree: list[dict[str, Any]],
     math_box: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
+    short_source = market_source.split(" ")[0][:28]
     return {
         "id": nid,
         "code": code,
@@ -57,7 +72,7 @@ def _gap_node(
         "rich": {
             "stars": "★★★ 面经必考" if freq == "S" else "★★☆ 高频深挖",
             "readingMin": 8,
-            "sourceBadge": f"真实面经补漏 · {freq} 级考频",
+            "sourceBadge": short_source,
             "storyIntro": story,
             "intuition": intuition,
             "realImages": [],
@@ -67,10 +82,10 @@ def _gap_node(
                 "title": f"{code} {title} · 核心机制 4 步推演",
                 "subtitle": f"对标 2025–2026 真实大厂面经（{market_source}）",
                 "steps": [
-                    {"badge": "痛点现场", "label": "Step 1 · 真实线上事故或面试提问场景", "caption": story.split("\n")[0][:120], "metric": f"{freq} 级高频"},
-                    {"badge": "底层机制", "label": f"Step 2 · {deep_sections[0]['title']}", "caption": deep_sections[0]["body"][:130], "metric": "核心原理"},
-                    {"badge": "避坑边界", "label": f"Step 3 · {diff['badTitle']} → {diff['goodTitle']}", "caption": diff["goodWhy"][:130], "metric": "生产级修法"},
-                    {"badge": "面试反杀", "label": "Step 4 · 大厂三连追问过关口径", "caption": tree[-1]["a"][:130], "metric": "真过关"},
+                    {"badge": "痛点现场", "label": "Step 1 · 真实线上事故或面试提问场景", "caption": _clean_plain_caption(story, 120), "metric": f"{freq} 级高频"},
+                    {"badge": "底层机制", "label": f"Step 2 · {deep_sections[0]['title']}", "caption": _clean_plain_caption(deep_sections[0]["body"], 130), "metric": "核心原理"},
+                    {"badge": "避坑边界", "label": f"Step 3 · {diff['badTitle']} → {diff['goodTitle']}", "caption": _clean_plain_caption(diff["goodWhy"], 130), "metric": "生产级修法"},
+                    {"badge": "面试反杀", "label": "Step 4 · 大厂三连追问过关口径", "caption": _clean_plain_caption(tree[-1]["a"], 130), "metric": "真过关"},
                 ],
             },
             "deepSections": deep_sections,
@@ -82,9 +97,9 @@ def _gap_node(
             "codeOutput": "",
             "codeDiff": diff,
             "blindDrill": drill,
-            "interviewStandard": [t["q"] for t in tree],
+            "interviewStandard": [intuition],
             "interviewTree": tree,
-            "interviewQA": [{"q": t["q"], "a": t["a"]} for t in tree],
+            "interviewQA": [],
         },
     }
 
@@ -518,7 +533,7 @@ MARKET_GAP_NODES: list[dict[str, Any]] = [
         svg_diagram="agent-fsm-mcp",
         stepper_engine="agent",
         story="2026 年 AI Agent 面试最火的词已经从 Prompt Engineering 升级为 **Context Engineering（上下文工程）**！\n\n面试官直接甩题：「一个 10 轮工具调用的 Agent 为什么 Token 费用是平方级增长？怎么利用 Prompt Caching 把成本打 1 折？哪些看似无害的代码写法会瞬间击穿 Prefix Cache？」",
-        intuition="多轮 Agent 每轮都要把历史消息全量重发一遍，导致输入 Token 呈 $O(N^2)$ 增长！**Prompt Caching（Prefix KV Cache 复用）** 让「完全一致的前缀」只需算一次 Prefill（降价 50%–90%、大幅降低 **TTFT 首字延迟**）；**缓存最大杀手是在 System Prompt 开头放动态时间戳或每轮增删 Tool 定义！**",
+        intuition="多轮 Agent 每轮都要把历史消息全量重发一遍，导致输入 Token 呈 O(N²) 增长！**Prompt Caching（Prefix KV Cache 复用）** 让「完全一致的前缀」只需算一次 Prefill（降价 50%–90%、大幅降低 **TTFT 首字延迟**）；**缓存最大杀手是在 System Prompt 开头放动态时间戳或每轮增删 Tool 定义！**",
         deep_sections=[
             {
                 "title": "Prefill（TTFT）vs Decode（TPOT）与 KV Cache 瓶颈",
@@ -526,7 +541,7 @@ MARKET_GAP_NODES: list[dict[str, Any]] = [
                 "bullets": [
                     "**Prefill 阶段 → 决定 TTFT（首字延迟）**：把整段输入 Prompt 并行做矩阵乘算出每层的 K/V 缓存，属于 **Compute-bound（计算密集）**，输入越长 TTFT 越慢。",
                     "**Decode 阶段 → 决定 TPOT（每 Token 生成时间）**：自回归一个词一个词吐字，每吐 1 个字都要把整段历史 KV Cache 从 GPU HBM 显存搬进计算单元，属于 **Memory-bandwidth-bound（显存带宽密集）**。",
-                    "**KV Cache 的意义**：用显存空间换时间，避免每生成一个新 Token 就重新算前面所有词的 Attention（从 $O(N^3)$ 降回 $O(N^2)$）。",
+                    "**KV Cache 的意义**：用显存空间换时间，避免每生成一个新 Token 就重新算前面所有词的 Attention（从 O(N³) 降回 O(N²)）。",
                 ],
             },
             {
@@ -546,8 +561,13 @@ MARKET_GAP_NODES: list[dict[str, Any]] = [
         ],
         math_box={
             "title": "为什么多轮 Agent 输入成本呈平方级增长？（手算给面试官看）",
-            "formula": "\\text{Total Input Tokens} = \\sum_{k=1}^{N} (P_0 + k \\cdot \\Delta) = N \\cdot P_0 + \\frac{N(N+1)}{2} \\cdot \\Delta = O(N^2)",
-            "legend": "假设系统提示+工具定义 $P_0 = 2000$，每轮工具返回 $\\Delta = 1000$，跑 10 轮不命中缓存要付 $75,000$ Token；若前缀稳定命中 Prompt Caching（1 折计费），实际成本骤降至 ~1.4 万等效 Token！",
+            "formula": "Total Input Tokens = Σ(P₀ + k·Δ) = N·P₀ + N(N+1)/2 · Δ = O(N²)",
+            "steps": [
+                "设固定系统提示 + Tool Schema 为 P₀ = 2,000 Token，每轮工具返回增量 Δ = 1,000 Token。",
+                "无缓存跑 N = 10 轮：总输入 = 10 × 2,000 + 55 × 1,000 = 75,000 Token（每轮重算全部历史 Prefill）。",
+                "前缀字节稳定命中 Prompt Caching（缓存命中部分按 1 折计费）：等效计费骤降至 ~14,000 Token。",
+            ],
+            "conclusion": "坚持「静态置顶、动态放尾、历史只追加不篡改」，即可将多轮 Agent 成本砍掉 75%–85%，TTFT 降低 60%+。",
         },
         diff={
             "title": "System Prompt 放秒级时间戳（0% 缓存命中）vs 静态前缀 + 尾部动态上下文",
@@ -713,7 +733,7 @@ MARKET_GAP_NODES: list[dict[str, Any]] = [
         svg_diagram="citation-gate",
         stepper_engine="pydantic",
         story="几乎所有 AI 实习生都会说「我用 Pydantic 让模型输出 JSON」——但二面面试官紧接着就会追问：「你用的是 Prompt 提示、JSON Mode 还是 Structured Outputs？服务端是怎么做到 **100% 不出语法错、连一个字段名都不会拼错** 的？」",
-        intuition="Prompt 靠“求模型听话”（容易抽风多写 Markdown 反引号）；JSON Mode 只保“合法 JSON 语法”不保字段；**Structured Outputs（Constrained Decoding / 受限解码）在推理引擎（vLLM / Outlines / OpenAI）层把你的 JSON Schema 编译成确定性有限状态机（FSM），每生成一个 Token 前，把所有不符合当前状态文法要求的词表 Logits 强制置为 $-\\infty$（概率归零）**，从数学上保证 100% 合法！",
+        intuition="Prompt 靠“求模型听话”（容易抽风多写 Markdown 反引号）；JSON Mode 只保“合法 JSON 语法”不保字段；**Structured Outputs（Constrained Decoding / 受限解码）在推理引擎（vLLM / Outlines / OpenAI）层把你的 JSON Schema 编译成确定性有限状态机（FSM），每生成一个 Token 前，把所有不符合当前状态文法要求的词表 Logits 强制置为 −∞（概率归零）**，从数学上保证 100% 合法！",
         deep_sections=[
             {
                 "title": "三级结构化输出对比（一开口就是资深味）",
@@ -721,7 +741,7 @@ MARKET_GAP_NODES: list[dict[str, Any]] = [
                 "bullets": [
                     "**L1 Prompt + 正则提取**：最不稳，模型常包一层 ```` ```json ... ``` ```` 或漏引号，必须配重试。",
                     "**L2 JSON Mode（`response_format: json_object`）**：只保证整体是合法 JSON，但字段名、枚举值、必填项仍可能错漏。",
-                    "**L3 Structured Outputs（`json_schema` + Constrained Decoding）**：推理时用 **FSM / CFG（上下文无关文法）+ Logits Masking**，每步屏蔽非法 Token（置 $-\infty$），100% 满足字段名、类型、枚举与嵌套结构！",
+                    "**L3 Structured Outputs（`json_schema` + Constrained Decoding）**：推理时用 **FSM / CFG（上下文无关文法）+ Logits Masking**，每步屏蔽非法 Token（置 −∞），100% 满足字段名、类型、枚举与嵌套结构！",
                 ],
             },
             {
@@ -754,7 +774,7 @@ MARKET_GAP_NODES: list[dict[str, Any]] = [
             "keyPoints": ["语法合规不等于事实无幻觉", "必须后端核验候选集存在性", "跨厂商兼容与降级兜底"],
         },
         tree=[
-            {"tier": "一面基础", "q": "JSON Mode 和 Structured Outputs（Constrained Decoding）有什么区别？", "keyPoints": ["JSON Mode 仅保 JSON 语法合法", "Constrained Decoding 按 Schema 编译 FSM", "推理时 Logits Masking 置负无穷"], "a": "JSON Mode 只保证输出能被 `json.loads` 解析，字段名和类型仍可能错；Structured Outputs 底层在推理引擎用 Constrained Decoding，把 JSON Schema 编译为 FSM 状态机，每步采样前把违背当前文法状态的 Token Logits 设为 $-\\infty$，从数学上保证 100% 符合 Schema。"},
+            {"tier": "一面基础", "q": "JSON Mode 和 Structured Outputs（Constrained Decoding）有什么区别？", "keyPoints": ["JSON Mode 仅保 JSON 语法合法", "Constrained Decoding 按 Schema 编译 FSM", "推理时 Logits Masking 置负无穷"], "a": "JSON Mode 只保证输出能被 `json.loads` 解析，字段名和类型仍可能错；Structured Outputs 底层在推理引擎用 Constrained Decoding，把 JSON Schema 编译为 FSM 状态机，每步采样前把违背当前文法状态的 Token Logits 设为 −∞，从数学上保证 100% 符合 Schema。"},
             {"tier": "二面深挖", "q": "在设计 Pydantic Schema 让大模型输出分类/判重结果时，字段顺序会影响准确率吗？为什么？", "keyPoints": ["自回归从左到右生成", "reasoning 前置提供 CoT 空间", "结论置顶会导致事后圆谎"], "a": "影响非常大！大模型是自回归逐 Token 生成的：如果把 `is_duplicate` 放第一个字段，模型在还没分析差异前就必须拍板，后面的 `reasoning` 只能顺着蒙的结果硬圆；把 `reasoning` / `key_differences` 放前面，模型先推理再下结论，准确率明显更高。"},
             {"tier": "三面边界", "q": "用了 Constrained Decoding 之后，后端还需要做幻觉校验吗？", "keyPoints": ["格式门禁 vs 事实门禁", "枚举无法穷举动态候选 ID", "跨模型兼容与异常兜底"], "a": "绝对需要！受限解码只是「格式门禁」，无法替代「事实门禁」——比如它保证输出整数，但保证不了这个 Issue ID 真实存在且未被误引用；因此必须叠加后端候选集白名单校验，不通过即拦截重试或退回 L4 确定性基线。"},
         ],
@@ -879,7 +899,7 @@ MARKET_GAP_NODES: list[dict[str, Any]] = [
     _gap_node(
         nid="kp-7.2.6",
         code="7.2.6",
-        title="LLM 底层工程底线常识：Attention 缩放 $\\sqrt{d_k}$、vLLM PagedAttention 与 RAG vs 微调（LoRA）选型边界",
+        title="LLM 底层工程底线常识：Attention 缩放 √d_k、vLLM PagedAttention 与 RAG vs 微调（LoRA）选型边界",
         part_id="part-3",
         chapter_id="chap-7",
         chapter_title="第7章 评测工程、四版本消融实验与持续调优",
@@ -890,15 +910,15 @@ MARKET_GAP_NODES: list[dict[str, Any]] = [
         market_source="AI 独角兽/大厂大模型部门二三面防探底加分项",
         svg_diagram="hybrid-rrf",
         stepper_engine="vector",
-        story="虽然你面的是「后端 + AI Agent 应用岗」不是算法岗，不需要推公式写 CUDA——但 AI 独角兽面试官经常在最后 5 分钟顺手探底 3 个工程常识：①「Attention 公式里为什么要除以 $\\sqrt{d_k}$？」②「vLLM 为什么吞吐比原生 HuggingFace 高几倍？」③「业务需求什么时候用 RAG，什么时候用 LoRA 微调？」",
-        intuition="应用工程师背透 3 句人话底线就够秒杀探底：① **除以 $\\sqrt{d_k}$ 防止点积方差随维度爆炸，避免 Softmax 掉进梯度为 0 的饱和区**；② **vLLM 的 PagedAttention 借鉴操作系统虚拟内存分页思想，把 KV Cache 切成非连续 Block 按需分配，消灭 60%+ 显存碎片并支持 Continuous Batching**；③ **RAG 管「动态实时知识与可溯源」，LoRA 微调管「固定风格/特定领域推理模式与格式内化」**！",
+        story="虽然你面的是「后端 + AI Agent 应用岗」不是算法岗，不需要推公式写 CUDA——但 AI 独角兽面试官经常在最后 5 分钟顺手探底 3 个工程常识：①「Attention 公式里为什么要除以 √d_k？」②「vLLM 为什么吞吐比原生 HuggingFace 高几倍？」③「业务需求什么时候用 RAG，什么时候用 LoRA 微调？」",
+        intuition="应用工程师背透 3 句人话底线就够秒杀探底：① **除以 √d_k 防止点积方差随维度爆炸，避免 Softmax 掉进梯度为 0 的饱和区**；② **vLLM 的 PagedAttention 借鉴操作系统虚拟内存分页思想，把 KV Cache 切成非连续 Block 按需分配，消灭 60%+ 显存碎片并支持 Continuous Batching**；③ **RAG 管「动态实时知识与可溯源」，LoRA 微调管「固定风格/特定领域推理模式与格式内化」**！",
         deep_sections=[
             {
                 "title": "Transformer 自注意力 3 句工程底线",
                 "body": "只需记住核心直觉：",
                 "bullets": [
-                    "**为什么除以 $\\sqrt{d_k}$**：假设 Q、K 各维均值 0 方差 1，点积方差会放大到 $d_k$；除以 $\\sqrt{d_k}$ 拉回方差 1，防止进入 Softmax 极端饱和区导致梯度消失。",
-                    "**为什么长文本贵且慢**：标准 Self-Attention 计算复杂度是序列长度的平方 **$O(N^2)$**（每个词都要和所有词算相关性），KV Cache 显存随长度线性暴涨。",
+                    "**为什么除以 √d_k**：假设 Q、K 各维均值 0 方差 1，点积方差会放大到 d_k；除以 √d_k 拉回方差 1，防止进入 Softmax 极端饱和区导致梯度消失。",
+                    "**为什么长文本贵且慢**：标准 Self-Attention 计算复杂度是序列长度的平方 **O(N²)**（每个词都要和所有词算相关性），KV Cache 显存随长度线性暴涨。",
                 ],
             },
             {
@@ -912,8 +932,13 @@ MARKET_GAP_NODES: list[dict[str, Any]] = [
         ],
         math_box={
             "title": "Scaled Dot-Product Attention 核心公式",
-            "formula": "\\text{Attention}(Q, K, V) = \\text{softmax}\\left(\\frac{Q K^T}{\\sqrt{d_k}}\\right) V",
-            "legend": "$\\sqrt{d_k}$ 将点积方差拉回 1，避免 Softmax 梯度消失；序列长度 $N$ 导致计算复杂度 $O(N^2)$，这也是必须做 Context Budgeting 的根本原因。",
+            "formula": "Attention(Q, K, V) = softmax(Q·Kᵀ / √d_k) · V",
+            "steps": [
+                "设 Q、K 每维独立服从均值 0、方差 1 分布，点积 Q·Kᵀ 的方差会随维度放大至 d_k。",
+                "除以 √d_k 将点积方差拉回 1，避免极端大值进入 Softmax 饱和区导致梯度消失。",
+                "序列长度为 N 时，Q·Kᵀ 矩阵维度为 N×N，计算复杂度为 O(N²)。",
+            ],
+            "conclusion": "这正是多轮 Agent 必须严格做 Context Budgeting（硬预算截断）与 Prompt Caching 的数学根因。",
         },
         diff={
             "title": "拿微调硬背动态业务数据（灾区）vs RAG 管实时事实 + 微调管能力风格",
@@ -937,7 +962,7 @@ MARKET_GAP_NODES: list[dict[str, Any]] = [
         tree=[
             {"tier": "一面常识", "q": "业务里什么时候该用 RAG，什么时候该用微调（Fine-tuning / LoRA）？", "keyPoints": ["RAG 管实时动态事实与溯源隔离", "LoRA 管风格/领域推理与小模型蒸馏", "两者互补而非互斥"], "a": "需要高频更新的外部事实、严格权限隔离和精确引用溯源时必须用 RAG；需要改变固定输出风格、内化特定领域推理范式、或把大模型能力蒸馏到 7B 小模型降本提速时用 LoRA 微调。"},
             {"tier": "二面探底", "q": "vLLM 的 PagedAttention 为什么能大幅提升推理吞吐？和操作系统有什么相似点？", "keyPoints": ["借鉴 OS 虚拟内存分页", "KV Cache 非连续 Block 分配消碎片", "前缀共享与 Continuous Batching"], "a": "它直接借鉴了操作系统的虚拟内存分页思想：传统推理按最大长度预占连续显存导致 60%+ 碎片浪费；PagedAttention 把 KV Cache 切成固定 Block 非连续存储，支持多请求 Copy-on-Write 共享系统提示词前缀，再配合 Continuous Batching 随到随拼，显存利用率和吞吐暴涨。"},
-            {"tier": "三面探底", "q": "Transformer 的 Self-Attention 为什么要除以 $\\sqrt{d_k}$？", "keyPoints": ["控制点积方差不随维度爆炸", "避免 Softmax 饱和区", "防止反向传播梯度消失"], "a": "向量维度 $d_k$ 越大，Q 和 K 点积的方差越大，极大值送进 Softmax 会把概率挤到接近 0 和 1 的极端饱和区，导致梯度几乎为 0（梯度消失）；除以 $\\sqrt{d_k}$ 可将方差拉回 1，维持稳定梯度。"},
+            {"tier": "三面探底", "q": "Transformer 的 Self-Attention 为什么要除以 √d_k？", "keyPoints": ["控制点积方差不随维度爆炸", "避免 Softmax 饱和区", "防止反向传播梯度消失"], "a": "向量维度 d_k 越大，Q 和 K 点积的方差越大，极大值送进 Softmax 会把概率挤到接近 0 和 1 的极端饱和区，导致梯度几乎为 0（梯度消失）；除以 √d_k 可将方差拉回 1，维持稳定梯度。"},
         ],
     ),
 
@@ -955,7 +980,7 @@ MARKET_GAP_NODES: list[dict[str, Any]] = [
         freq="S",
         market_source="字节/美团/腾讯/快手后端与 AI 网关一面高频现场手撕",
         svg_diagram="algo-lru",
-        stepper_engine="lru",
+        stepper_engine="algo",
         story="很多同学只刷了 LeetCode Hot 100，结果一面考官直接出工程手撕：「写一个线程安全的**令牌桶限流器（Token Bucket）**，或者给你的 **LRU 缓存加上 `ttl` 过期时间**！」这两题考的根本不是偏门算法，而是工程边界思维！",
         intuition="**令牌桶千万不要起后台线程每秒加令牌**——用**惰性补发（Lazy Refill）**：每次 `allow()` 时按 `now - last_ts` 实时算出应补多少令牌再封顶 `capacity`（O(1)、零后台线程、用 `time.monotonic()` 防时钟回拨！）；**带 TTL 的 LRU** 在 `get`/`put` 时懒检查过期并删节点，同时 `put` 满容前优先清过期或正常淘汰尾部。",
         deep_sections=[
@@ -1021,7 +1046,7 @@ MARKET_GAP_NODES: list[dict[str, Any]] = [
             },
             {
                 "title": "手撕 2：纯 Python 余弦 Top-K 与 RRF 融合（0 第三方库）",
-                "body": "面试白板不允许 `import numpy` 时，用 `sum(a*b for a, b in zip(v1, v2))` 算点积，务必先判 `norm1 == 0 or norm2 == 0` 返回 `0.0`；Top-K 用 `heapq.nlargest(k, ...)` 做到 $O(N \\log K)$；RRF 务必对多路排名取**并集**且使用 **1-based rank**！",
+                "body": "面试白板不允许 `import numpy` 时，用 `sum(a*b for a, b in zip(v1, v2))` 算点积，务必先判 `norm1 == 0 or norm2 == 0` 返回 `0.0`；Top-K 用 `heapq.nlargest(k, ...)` 做到 O(N log K)；RRF 务必对多路排名取**并集**且使用 **1-based rank**！",
             },
             {
                 "title": "手撕 3：受控 Mini ReAct Loop（硬预算 + 同构调用防死循环）",
@@ -1035,7 +1060,7 @@ MARKET_GAP_NODES: list[dict[str, Any]] = [
             "badCode": "async def batch_call(items):\n    return await asyncio.gather(*[call_llm(x) for x in items])  # 1000 并发直接 429 炸穿！",
             "badWhy": "无并发控制直接击穿限流，且单个失败未加 `return_exceptions=True` 或重试会导致整批 `gather` 直接崩溃。",
             "goodTitle": "面试满分版：Semaphore + 超时 + 指数退避 Jitter",
-            "goodCode": "async def fetch_with_retry(sem: asyncio.Semaphore, item, max_retry=3):\n    async with sem:\n        for attempt in range(max_retry):\n            try:\n                return await asyncio.wait_for(call_llm(item), timeout=8.0)\n            except (asyncio.TimeoutError, RateLimitError):\n                if attempt == max_retry - 1:\n                    raise\n                delay = (0.5 * (2 ** attempt)) + random.uniform(0, 0.3)\n                await asyncio.sleep(delay)",
+            "goodCode": "async def fetch_with_retry(sem: asyncio.Semaphore, item, max_retry=3):\n    for attempt in range(max_retry):\n        try:\n            async with sem:  # 仅在真正发网络请求时占坑，退避睡觉前先释放！\n                return await asyncio.wait_for(call_llm(item), timeout=8.0)\n        except (asyncio.TimeoutError, RateLimitError):\n            if attempt == max_retry - 1:\n                raise\n            delay = (0.5 * (2 ** attempt)) + random.uniform(0, 0.3)\n            await asyncio.sleep(delay)",
             "goodWhy": "兼顾有界并发、单次防卡死超时、防惊群随机抖动，代码干净利落不到 15 行。",
         },
         drill={

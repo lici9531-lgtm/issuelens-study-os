@@ -18,7 +18,7 @@
 import { renderConceptDiagram } from "./diagrams.js";
 import { mountSingleLab, stopLabAnimations } from "./labs.js";
 import { highlightCode } from "./highlighter.js";
-import { buildAntigravityGrillPrompt } from "./quick_capture.js";
+import { buildAntigravityGrillPrompt, copyTextWithFallback } from "./quick_capture.js";
 import { mountStepperWidget, cleanupSteppers } from "./steppers.js";
 
 let activeScrollCleanup = null;
@@ -301,7 +301,7 @@ export function renderStudyNote(container, node, allNodes, actions) {
                   : `<span class="freq-badge b">B 级加分项</span>`
             }
             ${node.isMarketGap ? `<span class="freq-badge gap">2026 真题补漏</span>` : ""}
-            <span class="meta-chip source">${escapeHtml(rich.sourceBadge || "IssueLens 教材精编")}</span>
+            ${!node.isMarketGap ? `<span class="meta-chip source">${escapeHtml(rich.sourceBadge || "IssueLens 教材精编")}</span>` : (rich.sourceBadge ? `<span class="meta-chip source">${escapeHtml(rich.sourceBadge)}</span>` : "")}
             <span class="meta-chip subtle mono">约 ${readingMin} min</span>
           </div>
           <h1 class="note-h1">${escapeHtml(node.title)}</h1>
@@ -483,6 +483,7 @@ export function renderStudyNote(container, node, allNodes, actions) {
                   ? `<ol class="math-steps">${mathBox.steps.map((st) => `<li>${fmtRichText(st)}</li>`).join("")}</ol>`
                   : ""
               }
+              ${mathBox.legend && (!Array.isArray(mathBox.steps) || mathBox.steps.length === 0) ? `<div class="math-conclusion">${fmtRichText(mathBox.legend)}</div>` : ""}
               ${mathBox.conclusion ? `<div class="math-conclusion"><strong>工程结论：</strong>${fmtRichText(mathBox.conclusion)}</div>` : ""}
             </div>
           </section>`
@@ -664,11 +665,13 @@ export function renderStudyNote(container, node, allNodes, actions) {
               </div>`
                 : ""
             }
-            ${
-              interviewQA.length > 0
+            ${(() => {
+              const treeQs = new Set(interviewTree.map((t) => String(t.q || "").trim()));
+              const uniqueQA = interviewQA.filter((qa) => !treeQs.has(String(qa.q || "").trim()));
+              return uniqueQA.length > 0
                 ? `
               <div class="qa-stack">
-                ${interviewQA
+                ${uniqueQA
                   .map(
                     (qa) => `
                   <details class="qa-card">
@@ -678,8 +681,8 @@ export function renderStudyNote(container, node, allNodes, actions) {
                   )
                   .join("")}
               </div>`
-                : ""
-            }
+                : "";
+            })()}
           </section>`
             : ""
         }
@@ -887,7 +890,9 @@ export function renderStudyNote(container, node, allNodes, actions) {
                          .slice(0, curLine ? 2 : 3)
                          .map((st) => `<li>${fmtRichText(st)}</li>`)
                          .join("")}</ol>`
-                     : ""
+                     : mathBox.legend
+                       ? `<p class="stage-math-note">${fmtRichText(mathBox.legend)}</p>`
+                       : ""
                  }
                  ${mathBox.conclusion ? `<p class="stage-math-note">${fmtRichText(mathBox.conclusion)}</p>` : ""}
                </div>`
@@ -1172,27 +1177,19 @@ export function renderStudyNote(container, node, allNodes, actions) {
     actions.openQuickCapture?.({ mode: "append", targetNodeId: node.id });
   });
 
-  // Safe Copy Buttons
+  // Safe Copy Buttons (works on both localhost/HTTPS and non-HTTPS LAN/Tailscale HTTP)
   container.querySelector("#btn-copy-code")?.addEventListener("click", async (e) => {
     const btn = e.currentTarget;
-    try {
-      await navigator.clipboard.writeText(rich.codeExample || "");
-      btn.textContent = "✓ 已复制";
-      setTimeout(() => { btn.textContent = "复制代码"; }, 1600);
-    } catch {
-      btn.textContent = "请手动复制";
-    }
+    const ok = await copyTextWithFallback(rich.codeExample || "");
+    btn.textContent = ok ? "✓ 已复制" : "请手动复制";
+    if (ok) setTimeout(() => { btn.textContent = "复制代码"; }, 1600);
   });
 
   container.querySelector("#btn-copy-std")?.addEventListener("click", async (e) => {
     const btn = e.currentTarget;
-    try {
-      await navigator.clipboard.writeText(interviewStd.join("\n"));
-      btn.textContent = "✓ 已复制";
-      setTimeout(() => { btn.textContent = "复制话术"; }, 1600);
-    } catch {
-      btn.textContent = "请手动复制";
-    }
+    const ok = await copyTextWithFallback(interviewStd.join("\n"));
+    btn.textContent = ok ? "✓ 已复制" : "请手动复制";
+    if (ok) setTimeout(() => { btn.textContent = "复制话术"; }, 1600);
   });
 
   // Inline Interactive Lab

@@ -1,18 +1,30 @@
 {
-  "name": "IssueLens 研习手账 — 后端 × AI Agent 交互工程书",
+  "name": "IssueLens 研习手账",
   "short_name": "IssueLens",
-  "description": "面向后端与 AI Agent 实习的 158 节交互图解工程书、3 分钟模拟面试官与反重力知识同步中枢",
+  "description": "后端 × AI Agent 实体精装工程书阁、活体流量仿真与反自嗨模拟面试官",
   "start_url": "/#home",
   "display": "standalone",
   "background_color": "#07080c",
   "theme_color": "#07080c",
-  "orientation": "portrait-primary",
+  "orientation": "any",
   "icons": [
+    {
+      "src": "./assets/app-icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any maskable"
+    },
+    {
+      "src": "./assets/app-icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any maskable"
+    },
     {
       "src": "./assets/app-icon.svg",
       "sizes": "any",
       "type": "image/svg+xml",
-      "purpose": "any maskable"
+      "purpose": "any"
     }
   ]
 }

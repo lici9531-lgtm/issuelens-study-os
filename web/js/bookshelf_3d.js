@@ -145,7 +145,7 @@ export function renderBookshelfHeroHtml({ parts, chapters, nodes, progress, tota
             后端与 AI Agent 的<span class="press-title-em">实体工程书阁</span>
           </h1>
           <p class="press-subtitle">
-            全书四卷 · ${nodes.length} 篇深挖精讲 · ${totalRealFigs} 张高清图 · ${pdfCount} 份教材 PDF — 悬停或拖拽 360° 旋转精装卷册，点击即读。
+            全书四卷 · ${nodes.length} 篇深挖精讲 · ${totalRealFigs} 张高清图 · ${pdfCount} 份教材 PDF — 切换或拖拽 360° 旋转精装卷册，点按即读。
           </p>
         </header>
 

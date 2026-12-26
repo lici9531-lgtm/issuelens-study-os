@@ -21,6 +21,7 @@ import {
   cleanupLiveFlowSim,
 } from "./live_flow_sim.js";
 import {
+  copyTextWithFallback,
   renderDailyFocusHtml,
   initQuickCaptureModal,
 } from "./quick_capture.js";
@@ -178,6 +179,10 @@ async function apiPost(url, payload) {
   });
   let data = {};
   try { data = await res.json(); } catch { data = {}; }
+  if (res.status === 401 && url !== "/api/auth/login") {
+    ensureAuthenticated().then(() => toast("✓ 会话已重新解锁，请重试刚才的操作"));
+    throw new Error("会话已过期，请先重新输入访问密码");
+  }
   if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
   return data;
 }
@@ -460,7 +465,7 @@ function renderHome(root) {
         <div class="bento-card glow-card">
           <div class="sec-head" style="margin-bottom:12px;">
             <div>
-              <span class="eyebrow mono" style="margin-bottom:4px;">CAPABILITY RADAR · 实时同步 142 篇</span>
+              <span class="eyebrow mono" style="margin-bottom:4px;">CAPABILITY RADAR · 实时同步 ${nodes.length} 篇</span>
               <h2 class="sec-title" style="font-size:19.5px;">四大后端与 Agent 能力雷达</h2>
             </div>
             <span class="sec-sub mono">点维度直达对应章节</span>
@@ -734,7 +739,30 @@ function renderMetroNodesHtml(allChapNodes) {
 }
 
 function renderHandbook(root) {
-  const { parts, chapters, nodes } = appData;
+  const { parts = [], chapters = [], nodes = [] } = appData || {};
+  if (!chapters.length || !parts.length) {
+    root.innerHTML = `
+      <div class="container-wide">
+        <div class="paper-panel" style="padding:28px;margin-top:16px;">
+          <span class="eyebrow mono">STANDALONE CLOUD MODE · 尚未打包桌面原稿快照</span>
+          <h2 style="margin:6px 0 10px;">检测到当前环境未找到桌面学习规划目录</h2>
+          <p style="color:var(--ink-secondary);line-height:1.7;margin:0 0 14px;">
+            若你正在云端 Docker 容器中运行，请先在本机执行 <code>python3 scripts/bundle_for_cloud.py</code> 将桌面学习规划打包到 <code>storage/bundle/</code> 后再部署。
+            当前仍可直接精读已内置的 ${nodes.length} 篇 2025–2026 企业真实面经补漏与同步笔记：
+          </p>
+          <div style="display:flex;flex-wrap:wrap;gap:8px;">
+            ${nodes
+              .slice(0, 24)
+              .map((n) => `<button type="button" class="pill-action" data-fallback-note="${escapeHtml(n.id)}">${escapeHtml(n.code)} ${escapeHtml(n.title.slice(0, 26))}</button>`)
+              .join("")}
+          </div>
+        </div>
+      </div>`;
+    root.querySelectorAll("[data-fallback-note]").forEach((btn) => {
+      btn.addEventListener("click", () => actions.openNote(btn.dataset.fallbackNote));
+    });
+    return;
+  }
   const chap = chapters.find((c) => c.id === state.chapterId) || chapters[0];
   const part = parts.find((p) => p.id === chap.partId) || parts[0];
   const partAccent = resolveThemeColor(part.color);
@@ -1442,14 +1470,9 @@ const actions = {
     quickCaptureCtrl?.open(opts);
   },
   async copyText(text, okMsg = "✓ 已复制到剪贴板") {
-    try {
-      await navigator.clipboard.writeText(String(text || ""));
-      toast(okMsg);
-      return true;
-    } catch {
-      toast("复制失败，请检查浏览器剪贴板权限");
-      return false;
-    }
+    const ok = await copyTextWithFallback(text);
+    toast(ok ? okMsg : "复制失败，请手动选中复制");
+    return ok;
   },
   switchView(viewName) {
     if (viewName === "mock") state.mockFocusNodeId = null;
@@ -1752,12 +1775,15 @@ function initSearch() {
   document.getElementById("btn-open-search").addEventListener("click", open);
 
   document.addEventListener("keydown", (e) => {
+    const authModal = document.getElementById("auth-modal");
+    if (authModal && !authModal.hidden) return;
     if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") {
       e.preventDefault();
       if (modal.hidden) open(); else close();
     } else if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "j") {
       e.preventDefault();
-      actions.openQuickCapture();
+      if (quickCaptureCtrl?.isOpen?.()) quickCaptureCtrl.close();
+      else actions.openQuickCapture({ keepText: true });
     } else if (e.key === "Escape") {
       close();
       closeMobileMenu();
@@ -1892,7 +1918,9 @@ function initImportModal() {
 }
 
 /* ==================== Boot (with Optional Multi-Device Password Gate) ==================== */
+let pendingAuthPromise = null;
 async function ensureAuthenticated() {
+  if (pendingAuthPromise) return pendingAuthPromise;
   try {
     const r = await fetch("/api/auth/status", { cache: "no-store" });
     if (!r.ok) return true;
@@ -1902,20 +1930,22 @@ async function ensureAuthenticated() {
     return true;
   }
 
-  return new Promise((resolve) => {
+  pendingAuthPromise = new Promise((resolve) => {
     const authModal = document.getElementById("auth-modal");
     const authForm = document.getElementById("auth-form");
     const pwdInput = document.getElementById("auth-password-input");
     const errEl = document.getElementById("auth-error-msg");
-    if (!authModal || !authForm) { resolve(true); return; }
+    if (!authModal || !authForm) { pendingAuthPromise = null; resolve(true); return; }
     authModal.hidden = false;
     setTimeout(() => pwdInput?.focus(), 40);
-    authForm.addEventListener("submit", async (e) => {
+    authForm.onsubmit = async (e) => {
       e.preventDefault();
       if (errEl) errEl.hidden = true;
       try {
         await apiPost("/api/auth/login", { password: pwdInput?.value || "" });
+        if (pwdInput) pwdInput.value = "";
         authModal.hidden = true;
+        pendingAuthPromise = null;
         resolve(true);
       } catch (err) {
         if (errEl) {
@@ -1923,8 +1953,9 @@ async function ensureAuthenticated() {
           errEl.hidden = false;
         }
       }
-    });
+    };
   });
+  return pendingAuthPromise;
 }
 
 async function boot() {
@@ -1974,6 +2005,10 @@ async function boot() {
     apiPost,
     toast,
     pasteImage: (dataUrl) => actions.pasteImage(dataUrl),
+    onLogout: async () => {
+      await ensureAuthenticated();
+      window.location.reload();
+    },
     onIngested: async (nodeId) => {
       const syncRes = await fetch("/api/sync", { cache: "no-store" });
       if (syncRes.ok) appData = await syncRes.json();
