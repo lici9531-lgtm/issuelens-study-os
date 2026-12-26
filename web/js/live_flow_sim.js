@@ -5,9 +5,9 @@
  *   FastAPI Entry -> 3-Way Parallel Split (PG FTS GIN / pg_trgm / pgvector) ->
  *   RRF k=60 Fusion Funnel -> Redis Lua Idempotency Shield ->
  *   4-Step Agent FSM (with L4 No-LLM Circuit Breaker Bypass!) -> 0-Hallucination Gate
- * - 4 Interactive Hardware Mode Switches + Live QPS Rate Slider + Pause/Play
- * - Clickable Processing Stations that sync the 7-Layer Inspector & link straight to exact Notes
- * - Auto-paused when off-screen or tab hidden · prefers-reduced-motion static render fallback
+ * - 9 Keyboard-Accessible Interactive Station Overlays synced with Canvas + 7-Layer Inspector
+ * - Mobile Horizontal Scroll Viewport (>= 780px legible stations & >= 44px touch targets)
+ * - Honest Real-Time Counters · Auto-Paused Offscreen · prefers-reduced-motion Compliant
  */
 
 function escapeHtml(s) {
@@ -19,6 +19,9 @@ function escapeHtml(s) {
     .replaceAll("'", "&#39;");
 }
 
+const LOGICAL_W = 1200;
+const LOGICAL_H = 404;
+
 const SIM_MODES = [
   {
     id: "normal",
@@ -28,33 +31,36 @@ const SIM_MODES = [
     summary: "每个 Issue 在 FastAPI 校验后并行分裂为 3 路召回，经 RRF k=60 融合、Redis 锁放行、Agent 4 步核验零幻觉输出。",
     p99: "19.4 ms",
     sla: "99.98%",
-    dedupRate: "0%",
     accent: "sage",
     spawnMs: 560,
+    noteId: "kp-3.3.2",
+    noteLabel: "精读 RRF 融合机制 →",
   },
   {
     id: "noise",
     code: "02",
     label: "注入 2.14.4 版本噪音",
     badge: "BAD CASE #1 · RRF RESCUE",
-    summary: "琥珀色版本号噪音包击穿纯 FTS（顶部通道变暗降权），但 pg_trgm 与 pgvector 同步护送 #10842 在 RRF 漏斗实现 0.0595 逆转！",
+    summary: "琥珀色版本号噪音包击穿纯 FTS（顶部通道降权），但 pg_trgm 与 pgvector 同步护送 #10842 在 RRF 漏斗实现 0.0595 逆转！",
     p99: "22.8 ms",
     sla: "99.96%",
-    dedupRate: "12%",
     accent: "amber",
     spawnMs: 470,
+    noteId: "kp-3.3.2",
+    noteLabel: "精读 Bad Case #1 逆转 →",
   },
   {
     id: "burst",
     code: "03",
     label: "5× 并发洪峰 · Redis 锁",
     badge: "IDEMPOTENCY SHIELD",
-    summary: "红色重复提交并发冲击：Redis SET NX EX 幂等护盾将 80% 重复包直接物理弹回（202 Reused），仅放行 1 个胜出包，节省 80% LLM Token！",
+    summary: "5× 并发请求从入口涌入：1 个绿色胜出包顺利通关，其余红色重复包在 Redis SET NX EX 护盾处被物理弹回（202 Reused），省 80% Token！",
     p99: "6.2 ms",
     sla: "100.0%",
-    dedupRate: "80%",
     accent: "rose",
-    spawnMs: 260,
+    spawnMs: 540,
+    noteId: "kp-4.3.2",
+    noteLabel: "精读 Redis Lua 分布式锁 →",
   },
   {
     id: "outage",
@@ -64,23 +70,69 @@ const SIM_MODES = [
     summary: "上游大模型 503 超时触发熔断器 OPEN！所有流量自动改道下方发光的 L4 无 LLM 确定性降级旁路直出，业务可用性保持 99.95% 零报错。",
     p99: "38.0 ms",
     sla: "99.95%",
-    dedupRate: "100% 降级",
     accent: "violet",
-    spawnMs: 440,
+    spawnMs: 450,
+    noteId: "kp-6.3.1",
+    noteLabel: "精读 4 级熔断与降级 →",
   },
 ];
 
-// Logical 1200 × 382 coordinate map for crisp HiDPI rendering & hit-testing
+// Logical 1200 × 404 coordinate map with generous 74px height for crisp Latin/CJK descender clearance
 const STATIONS = [
-  { id: "entry", x: 108, y: 174, w: 128, h: 70, kicker: "01 ENTRY", title: "FastAPI", sub: "Pydantic v2", layerId: "arch-api", noteId: "kp-1.2.1", colorKey: "cobalt" },
-  { id: "fts", x: 334, y: 58, w: 138, h: 68, kicker: "LEXICAL", title: "PG FTS · GIN", sub: "O(m+n) 归并", layerId: "arch-retrieval", noteId: "kp-3.1.2", colorKey: "sage" },
-  { id: "trgm", x: 334, y: 174, w: 138, h: 68, kicker: "FUZZY", title: "pg_trgm", sub: "精确报错串", layerId: "arch-retrieval", noteId: "kp-3.1.3", colorKey: "cobalt" },
-  { id: "vec", x: 334, y: 290, w: 138, h: 68, kicker: "SEMANTIC", title: "pgvector", sub: "22.9 MiB 向量", layerId: "arch-retrieval", noteId: "kp-3.2.3", colorKey: "violet" },
-  { id: "rrf", x: 556, y: 174, w: 128, h: 74, kicker: "03 FUSION", title: "RRF k=60", sub: "0.0595 融合", layerId: "arch-retrieval", noteId: "kp-3.3.2", colorKey: "amber" },
-  { id: "redis", x: 742, y: 174, w: 130, h: 70, kicker: "04 LOCK", title: "Redis Lua", sub: "NX EX 幂等盾", layerId: "arch-async", noteId: "kp-4.3.2", colorKey: "rose" },
-  { id: "agent", x: 924, y: 146, w: 134, h: 70, kicker: "05 AGENT", title: "4-Step FSM", sub: "FastMCP 只读", layerId: "arch-agent", noteId: "kp-5.2.3", colorKey: "violet" },
-  { id: "fallback", x: 924, y: 314, w: 144, h: 68, kicker: "L4 BYPASS", title: "无 LLM 兜底", sub: "确定性 Top-3", layerId: "arch-eval", noteId: "kp-6.3.1", colorKey: "teal" },
-  { id: "gate", x: 1106, y: 174, w: 128, h: 72, kicker: "06 GATE", title: "0 幻觉门禁", sub: "SSE 实名校验", layerId: "arch-eval", noteId: "kp-6.2.1", colorKey: "sage" },
+  {
+    id: "entry", x: 108, y: 180, w: 128, h: 74,
+    kicker: "01 ENTRY", title: "FastAPI", sub: "Pydantic v2",
+    layerId: "arch-gateway", noteId: "kp-1.2.1", colorKey: "cobalt",
+    detail: "异步网关入口：Pydantic v2 强校验请求结构与长度边界，将脏请求 422 拦在最外层，平均开销 0.8ms。",
+  },
+  {
+    id: "fts", x: 334, y: 58, w: 140, h: 74,
+    kicker: "LEXICAL", title: "PG FTS · GIN", sub: "O(m+n) 归并",
+    layerId: "arch-retrieval", noteId: "kp-3.1.2", colorKey: "sage",
+    detail: "PostgreSQL 全文倒排索引（GIN）：有序 Posting List 双指针归并求交集，精准匹配词干与高频报错词。",
+  },
+  {
+    id: "trgm", x: 334, y: 180, w: 140, h: 74,
+    kicker: "FUZZY", title: "pg_trgm", sub: "精确报错串",
+    layerId: "arch-retrieval", noteId: "kp-3.1.3", colorKey: "cobalt",
+    detail: "三元组字符切片召回：专治 ValidationError、类名变体与 2.14.4 版本号等标准分词器容易切碎的字符串。",
+  },
+  {
+    id: "vec", x: 334, y: 302, w: 140, h: 74,
+    kicker: "SEMANTIC", title: "pgvector", sub: "22.9 MiB 向量",
+    layerId: "arch-retrieval", noteId: "kp-3.2.3", colorKey: "violet",
+    detail: "语义向量召回：5.8k 规模 Exact Scan 仅 22.9 MiB 常驻内存实现 100% 精确召回，十万级平滑切 HNSW。",
+  },
+  {
+    id: "rrf", x: 556, y: 180, w: 130, h: 76,
+    kicker: "03 FUSION", title: "RRF k=60", sub: "0.0595 融合",
+    layerId: "arch-retrieval", noteId: "kp-3.3.2", colorKey: "amber",
+    detail: "倒数秩融合漏斗：仅凭各路排名 Σ w/(60+rank) 融合，免去跨算法量纲校准，让 #10842 逆转升至 Top-1。",
+  },
+  {
+    id: "redis", x: 742, y: 180, w: 132, h: 74,
+    kicker: "04 LOCK", title: "Redis Lua", sub: "NX EX 幂等盾",
+    layerId: "arch-async", noteId: "kp-4.3.2", colorKey: "rose",
+    detail: "并发幂等与分布式锁：SET key token NX EX + Lua 原子验主解锁，并发重复分诊直接复用 202 零重复烧 Token。",
+  },
+  {
+    id: "agent", x: 924, y: 148, w: 136, h: 74,
+    kicker: "05 AGENT", title: "4-Step FSM", sub: "FastMCP 只读",
+    layerId: "arch-agent", noteId: "kp-5.2.3", colorKey: "violet",
+    detail: "受控 Agent 有限状态机：硬约束 max_steps ≤ 4、单步超时与 Token 预算，配合 FastMCP 只读工具沙箱杜绝死循环。",
+  },
+  {
+    id: "fallback", x: 924, y: 330, w: 146, h: 74,
+    kicker: "L4 BYPASS", title: "无 LLM 兜底", sub: "确定性 Top-3",
+    layerId: "arch-eval", noteId: "kp-6.3.1", colorKey: "teal",
+    detail: "L4 无 LLM 确定性降级旁路：上游 503/限流时立刻熔断改道，直出结构化混合检索证据链，SLA 保持 99.95%。",
+  },
+  {
+    id: "gate", x: 1106, y: 180, w: 130, h: 74,
+    kicker: "06 GATE", title: "0 幻觉门禁", sub: "SSE 实名校验",
+    layerId: "arch-eval", noteId: "kp-6.2.1", colorKey: "sage",
+    detail: "输出强校验门禁：SQL 核验每条 duplicate_issue_number 必须真实存在于本次候选集，拦截任何大模型胡编编号。",
+  },
 ];
 
 function quadPoint(p0, cp, p1, t) {
@@ -141,23 +193,43 @@ export function renderLiveFlowSimHtml() {
         </div>
       </div>
 
-      <!-- Full-Width 60fps Interactive Physical Canvas -->
+      <!-- Full-Width 60fps Interactive Physical Canvas + Keyboard-Accessible Station Overlay -->
       <div class="sim-canvas-shell" id="sim-canvas-shell">
-        <canvas class="sim-canvas" id="sim-flow-canvas" role="img" aria-label="IssueLens 实时后端请求粒子流动物理仿真画布，点击任意模块直达精讲"></canvas>
+        <div class="sim-mobile-scroll-tip mono" aria-hidden="true">← 左右滑动查看完整后端链路 · 点击节点联动下方解析 →</div>
+        <div class="sim-canvas-scroll">
+          <div class="sim-canvas-stage">
+            <canvas class="sim-canvas" id="sim-flow-canvas" aria-hidden="true"></canvas>
+            <div class="sim-station-overlay" role="group" aria-label="后端处理链路交互节点">
+              ${STATIONS.map((st) => {
+                const leftPct = (((st.x - st.w / 2) / LOGICAL_W) * 100).toFixed(2);
+                const topPct = (((st.y - st.h / 2) / LOGICAL_H) * 100).toFixed(2);
+                const wPct = ((st.w / LOGICAL_W) * 100).toFixed(2);
+                const hPct = ((st.h / LOGICAL_H) * 100).toFixed(2);
+                return `<button
+                  type="button"
+                  class="sim-station-hit"
+                  data-sim-station="${escapeHtml(st.id)}"
+                  style="left:${leftPct}%;top:${topPct}%;width:${wPct}%;height:${hPct}%;"
+                  aria-label="${escapeHtml(`${st.kicker} ${st.title}（${st.sub}）：点击查看该层解析并同步下方架构面板，双击直达精讲`)}"
+                ></button>`;
+              }).join("")}
+            </div>
+          </div>
+        </div>
         <div class="sim-canvas-legend mono">
           <span><i class="leg-dot sage"></i> 正常检索请求</span>
           <span><i class="leg-dot amber"></i> 2.14.4 噪音包</span>
           <span><i class="leg-dot rose"></i> 并发重复包（Redis 弹回 202）</span>
           <span><i class="leg-dot teal"></i> L4 无 LLM 降级流</span>
-          <span class="leg-tip">· 点击画布任意节点穿透精读</span>
+          <span class="leg-tip">· 点击节点就地联动下方架构解析（双击直达笔记）</span>
         </div>
       </div>
 
-      <!-- Dynamic Mode Engineering Explanation Strip -->
+      <!-- Dynamic Mode / Selected Station Engineering Explanation Strip -->
       <div class="sim-caption-bar" id="sim-caption-bar" aria-live="polite">
         <span class="sim-cap-badge mono ${escapeHtml(m.accent)}" id="sim-cap-badge">${escapeHtml(m.badge)}</span>
         <p class="sim-cap-text" id="sim-cap-text">${escapeHtml(m.summary)}</p>
-        <button type="button" class="pill-action" id="sim-open-focused-note" data-sim-note="kp-3.3.2">精读当前核心机制 →</button>
+        <button type="button" class="pill-action" id="sim-open-focused-note" data-sim-note="${escapeHtml(m.noteId)}">${escapeHtml(m.noteLabel)}</button>
       </div>
     </section>
   `;
@@ -187,8 +259,6 @@ export function mountLiveFlowSim(root, { onSelectLayer, onOpenNote } = {}) {
   if (!ctx) return;
 
   const reducedMotion = Boolean(window.matchMedia?.("(prefers-reduced-motion: reduce)")?.matches);
-  const LOGICAL_W = 1200;
-  const LOGICAL_H = 382;
 
   let modeId = "normal";
   let rateMul = 1.0;
@@ -198,10 +268,13 @@ export function mountLiveFlowSim(root, { onSelectLayer, onOpenNote } = {}) {
   let rafId = 0;
   let lastTs = 0;
   let spawnAcc = 0;
+  let rrfMergeTick = 0;
   let hoveredStation = null;
+  let selectedStation = null;
 
-  let passedCount = 128;
-  let dedupCount = 14;
+  // Honest real-time telemetry (static baseline shown immediately under prefers-reduced-motion)
+  let passedCount = reducedMotion ? 128 : 0;
+  let dedupCount = reducedMotion ? 14 : 0;
   let particles = [];
   let ripples = [];
   let bounceParticles = [];
@@ -215,11 +288,15 @@ export function mountLiveFlowSim(root, { onSelectLayer, onOpenNote } = {}) {
   const capText = root.querySelector("#sim-cap-text");
   const focusedNoteBtn = root.querySelector("#sim-open-focused-note");
   const modeBtns = Array.from(root.querySelectorAll("[data-sim-mode]"));
+  const hitBtns = Array.from(root.querySelectorAll("[data-sim-station]"));
   const rateSlider = root.querySelector("#sim-rate-slider");
   const rateVal = root.querySelector("#sim-rate-val");
   const playBtn = root.querySelector("#sim-toggle-play");
 
   const stationById = Object.fromEntries(STATIONS.map((s) => [s.id, s]));
+
+  if (statPassed) statPassed.textContent = String(passedCount);
+  if (statDedup) statDedup.textContent = String(dedupCount);
 
   function getPalette() {
     const isNight = document.documentElement.dataset.theme === "night";
@@ -228,7 +305,6 @@ export function mountLiveFlowSim(root, { onSelectLayer, onOpenNote } = {}) {
         bg: "#090c14",
         grid: "rgba(255, 255, 255, 0.032)",
         rail: "rgba(148, 163, 184, 0.17)",
-        railActive: "rgba(96, 165, 250, 0.42)",
         boxBg: "#101626",
         boxBorder: "rgba(255, 255, 255, 0.13)",
         ink: "#f1f5f9",
@@ -245,7 +321,6 @@ export function mountLiveFlowSim(root, { onSelectLayer, onOpenNote } = {}) {
       bg: "#f9f6f0",
       grid: "rgba(21, 27, 38, 0.04)",
       rail: "rgba(21, 27, 38, 0.13)",
-      railActive: "rgba(35, 88, 200, 0.35)",
       boxBg: "#ffffff",
       boxBorder: "#d8d0c2",
       ink: "#151b26",
@@ -259,7 +334,6 @@ export function mountLiveFlowSim(root, { onSelectLayer, onOpenNote } = {}) {
     };
   }
 
-  // Define directed curved pipe segments between stations
   function getSegment(fromId, toId) {
     const a = stationById[fromId];
     const b = stationById[toId];
@@ -267,7 +341,7 @@ export function mountLiveFlowSim(root, { onSelectLayer, onOpenNote } = {}) {
     const p1 = { x: b.x - b.w / 2, y: b.y };
     const cp = {
       x: (p0.x + p1.x) / 2,
-      y: fromId === "redis" && toId === "fallback" ? 318 : fromId === "fallback" && toId === "gate" ? 318 : (p0.y + p1.y) / 2,
+      y: fromId === "redis" && toId === "fallback" ? 330 : fromId === "fallback" && toId === "gate" ? 330 : (p0.y + p1.y) / 2,
     };
     return { p0, cp, p1 };
   }
@@ -279,16 +353,17 @@ export function mountLiveFlowSim(root, { onSelectLayer, onOpenNote } = {}) {
   function spawnWave() {
     const m = modeId;
     if (m === "burst") {
-      // 1 winner + 3 crimson duplicates that bounce off Redis Lock
-      particles.push({ seg: ["entry", "trgm"], t: 0, speed: 0.92, kind: "normal", colorKey: "sage", r: 4.5, isDup: false });
+      // Spawn entire 5x burst visibly from FastAPI entry: 1 emerald winner + 3 crimson duplicates
+      particles.push({ seg: ["entry", "fts"], t: 0, speed: 1.02, kind: "burst_winner", colorKey: "sage", r: 4.6, isDup: false });
       for (let i = 0; i < 3; i += 1) {
+        const lane = i % 2 === 0 ? "trgm" : "vec";
         particles.push({
-          seg: ["rrf", "redis"],
-          t: -i * 0.14,
-          speed: 1.05,
-          kind: "dup",
+          seg: ["entry", lane],
+          t: -i * 0.12,
+          speed: 1.04,
+          kind: "burst_dup",
           colorKey: "rose",
-          r: 4.2,
+          r: 4.3,
           isDup: true,
         });
       }
@@ -298,8 +373,7 @@ export function mountLiveFlowSim(root, { onSelectLayer, onOpenNote } = {}) {
 
     const isNoise = m === "noise" && Math.random() < 0.72;
     const baseColor = isNoise ? "amber" : "sage";
-    // Parallel 3-way split from FastAPI entry
-    particles.push({ seg: ["entry", "fts"], t: 0, speed: isNoise ? 0.65 : 0.96, kind: isNoise ? "noise_drop" : "normal", colorKey: baseColor, r: 4.1 });
+    particles.push({ seg: ["entry", "fts"], t: 0, speed: isNoise ? 0.68 : 0.96, kind: isNoise ? "noise_drop" : "normal", colorKey: baseColor, r: 4.1 });
     particles.push({ seg: ["entry", "trgm"], t: 0, speed: 1.0, kind: isNoise ? "noise_rescue" : "normal", colorKey: isNoise ? "cobalt" : "sage", r: 4.4 });
     particles.push({ seg: ["entry", "vec"], t: 0, speed: 0.94, kind: isNoise ? "noise_rescue" : "normal", colorKey: isNoise ? "violet" : "sage", r: 4.4 });
     stationPulse.entry = 1;
@@ -322,7 +396,7 @@ export function mountLiveFlowSim(root, { onSelectLayer, onOpenNote } = {}) {
     spawnAcc += dt * 1000 * rateMul;
     if (spawnAcc >= mode.spawnMs) {
       spawnAcc = 0;
-      if (particles.length < 48) spawnWave();
+      if (particles.length < 52) spawnWave();
     }
 
     for (const k of Object.keys(stationPulse)) {
@@ -332,36 +406,39 @@ export function mountLiveFlowSim(root, { onSelectLayer, onOpenNote } = {}) {
     const nextParticles = [];
     for (const p of particles) {
       p.t += dt * p.speed * rateMul;
-      if (p.t < 0) {
+      if (p.t < 0 || p.t < 1) {
         nextParticles.push(p);
         continue;
       }
-      if (p.t < 1) {
-        nextParticles.push(p);
-        continue;
-      }
-      // Reached destination station!
+
       const dest = p.seg[1];
       stationPulse[dest] = 1;
 
       if (dest === "fts") {
         if (p.kind === "noise_drop") {
-          // FTS drops noisy version token -> soft amber fade ripple
           addRipple(stationById.fts.x, stationById.fts.y, "amber", 20);
         } else {
-          nextParticles.push({ seg: ["fts", "rrf"], t: 0, speed: 1.0, kind: p.kind, colorKey: p.colorKey, r: 4.0 });
+          nextParticles.push({ seg: ["fts", "rrf"], t: 0, speed: 1.02, kind: p.kind, colorKey: p.colorKey, r: p.r, isDup: p.isDup });
         }
       } else if (dest === "trgm" || dest === "vec") {
-        nextParticles.push({ seg: [dest, "rrf"], t: 0, speed: 1.02, kind: p.kind, colorKey: p.colorKey, r: 4.2 });
+        nextParticles.push({ seg: [dest, "rrf"], t: 0, speed: 1.04, kind: p.kind, colorKey: p.colorKey, r: p.r, isDup: p.isDup });
       } else if (dest === "rrf") {
-        // Merge: emit 1 fused packet out of RRF (~every 2nd arrival to keep visual rhythm crisp)
-        if (Math.random() < 0.55) {
-          addRipple(stationById.rrf.x, stationById.rrf.y, modeId === "noise" ? "amber" : "cobalt", 26);
-          nextParticles.push({ seg: ["rrf", "redis"], t: 0, speed: 1.05, kind: "fused", colorKey: modeId === "noise" ? "amber" : "sage", r: 4.7 });
+        // Never drop burst winners or burst duplicates; use deterministic 1-in-2 thinning for 3-way normal merges
+        const keep = p.kind === "burst_winner" || p.kind === "burst_dup" || rrfMergeTick++ % 2 === 0;
+        if (keep) {
+          addRipple(stationById.rrf.x, stationById.rrf.y, p.isDup ? "rose" : modeId === "noise" ? "amber" : "cobalt", 24);
+          nextParticles.push({
+            seg: ["rrf", "redis"],
+            t: 0,
+            speed: 1.06,
+            kind: p.isDup ? "burst_dup" : "fused",
+            colorKey: p.isDup ? "rose" : modeId === "noise" ? "amber" : "sage",
+            r: p.isDup ? 4.3 : 4.7,
+            isDup: Boolean(p.isDup),
+          });
         }
       } else if (dest === "redis") {
         if (p.isDup) {
-          // Physical collision bounce back off Redis Lock shield!
           dedupCount += 1;
           if (statDedup) statDedup.textContent = String(dedupCount);
           const rx = stationById.redis.x - stationById.redis.w / 2;
@@ -376,11 +453,10 @@ export function mountLiveFlowSim(root, { onSelectLayer, onOpenNote } = {}) {
             colorKey: "rose",
           });
         } else if (modeId === "outage") {
-          // Reroute smoothly down L4 No-LLM deterministic bypass!
           addRipple(stationById.agent.x, stationById.agent.y, "rose", 22);
-          nextParticles.push({ seg: ["redis", "fallback"], t: 0, speed: 0.92, kind: "fallback", colorKey: "teal", r: 4.8 });
+          nextParticles.push({ seg: ["redis", "fallback"], t: 0, speed: 0.94, kind: "fallback", colorKey: "teal", r: 4.8 });
         } else {
-          nextParticles.push({ seg: ["redis", "agent"], t: 0, speed: 0.96, kind: "agent", colorKey: "violet", r: 4.7 });
+          nextParticles.push({ seg: ["redis", "agent"], t: 0, speed: 0.98, kind: "agent", colorKey: "violet", r: 4.7 });
         }
       } else if (dest === "agent") {
         if (modeId === "outage") {
@@ -399,12 +475,10 @@ export function mountLiveFlowSim(root, { onSelectLayer, onOpenNote } = {}) {
     }
     particles = nextParticles;
 
-    // Advance bounce particles
     bounceParticles = bounceParticles
       .map((bp) => ({ ...bp, x: bp.x + bp.vx * dt, y: bp.y + bp.vy * dt, vy: bp.vy + 140 * dt, life: bp.life - dt * 1.9 }))
       .filter((bp) => bp.life > 0);
 
-    // Advance shockwave ripples
     ripples = ripples
       .map((rp) => ({ ...rp, r: rp.r + (rp.maxR - rp.r) * dt * 6.5, alpha: rp.alpha - dt * 1.7 }))
       .filter((rp) => rp.alpha > 0.02);
@@ -418,16 +492,10 @@ export function mountLiveFlowSim(root, { onSelectLayer, onOpenNote } = {}) {
     draw();
   }
 
-  function roundRect(x, y, w, h, r) {
-    ctx.beginPath();
-    ctx.roundRect(x, y, w, h, r);
-  }
-
   function draw() {
     const pal = getPalette();
     ctx.clearRect(0, 0, LOGICAL_W, LOGICAL_H);
 
-    // Background + Subtle Engineering Dot Matrix
     ctx.fillStyle = pal.bg;
     ctx.fillRect(0, 0, LOGICAL_W, LOGICAL_H);
     ctx.fillStyle = pal.grid;
@@ -437,7 +505,6 @@ export function mountLiveFlowSim(root, { onSelectLayer, onOpenNote } = {}) {
       }
     }
 
-    // Draw Pipes (Curved Bezier Channels)
     const pipes = [
       { from: "entry", to: "fts", dim: modeId === "noise" },
       { from: "entry", to: "trgm" },
@@ -465,7 +532,6 @@ export function mountLiveFlowSim(root, { onSelectLayer, onOpenNote } = {}) {
       ctx.restore();
     }
 
-    // Draw Ripples
     for (const rp of ripples) {
       ctx.save();
       ctx.beginPath();
@@ -477,7 +543,6 @@ export function mountLiveFlowSim(root, { onSelectLayer, onOpenNote } = {}) {
       ctx.restore();
     }
 
-    // Draw Moving Physical Request Particles (with glowing comet tails!)
     for (const p of particles) {
       if (p.t < 0 || p.t > 1) continue;
       const seg = getSegment(p.seg[0], p.seg[1]);
@@ -506,7 +571,6 @@ export function mountLiveFlowSim(root, { onSelectLayer, onOpenNote } = {}) {
       ctx.restore();
     }
 
-    // Draw Redis Bounce-Back Duplicate Particles
     for (const bp of bounceParticles) {
       ctx.save();
       ctx.globalAlpha = Math.max(0, bp.life);
@@ -517,9 +581,8 @@ export function mountLiveFlowSim(root, { onSelectLayer, onOpenNote } = {}) {
       ctx.restore();
     }
 
-    // Draw Processing Stations
     for (const st of STATIONS) {
-      const isHover = hoveredStation === st.id;
+      const isHover = hoveredStation === st.id || selectedStation === st.id;
       const isOutageAgent = modeId === "outage" && st.id === "agent";
       const isActiveFallback = modeId === "outage" && st.id === "fallback";
       const isDimFallback = modeId !== "outage" && st.id === "fallback";
@@ -531,24 +594,23 @@ export function mountLiveFlowSim(root, { onSelectLayer, onOpenNote } = {}) {
       const y = st.y - st.h / 2;
 
       ctx.save();
-      if (isDimFallback && !isHover) ctx.globalAlpha = 0.45;
+      if (isDimFallback && !isHover) ctx.globalAlpha = 0.48;
 
-      // Subtle glow when pulsed or hovered
       if (isHover || pulse > 0.15 || isActiveFallback || isBurstShield) {
         ctx.shadowColor = accent;
         ctx.shadowBlur = isHover ? 18 : 10 * Math.max(pulse, isActiveFallback || isBurstShield ? 0.7 : 0);
       }
 
-      roundRect(x, y, st.w, st.h, 13);
+      ctx.beginPath();
+      ctx.roundRect(x, y, st.w, st.h, 13);
       ctx.fillStyle = pal.boxBg;
       ctx.fill();
 
-      ctx.lineWidth = isHover || isOutageAgent || isActiveFallback || isBurstShield ? 2 : 1.25;
+      ctx.lineWidth = isHover || isOutageAgent || isActiveFallback || isBurstShield ? 2.1 : 1.25;
       ctx.strokeStyle = isHover || pulse > 0.25 || isOutageAgent || isActiveFallback || isBurstShield ? accent : pal.boxBorder;
       ctx.stroke();
       ctx.shadowBlur = 0;
 
-      // Redis Shield Bar in Burst Mode
       if (isBurstShield) {
         ctx.beginPath();
         ctx.moveTo(x - 6, y + 6);
@@ -559,19 +621,19 @@ export function mountLiveFlowSim(root, { onSelectLayer, onOpenNote } = {}) {
         ctx.stroke();
       }
 
-      // Station Text (clean 18px vertical spacing between kicker / title / sub)
+      // Generous vertical anchor spacing for crisp CJK + Latin descenders
       ctx.textAlign = "center";
       ctx.font = '700 9.5px "JetBrains Mono", ui-monospace, monospace';
       ctx.fillStyle = accent;
-      ctx.fillText(isOutageAgent ? "CIRCUIT OPEN" : st.kicker, st.x, y + 18);
+      ctx.fillText(isOutageAgent ? "CIRCUIT OPEN" : st.kicker, st.x, y + 19);
 
       ctx.font = '700 13px "Inter", "Noto Sans CJK SC", sans-serif';
       ctx.fillStyle = pal.ink;
-      ctx.fillText(st.title, st.x, y + 39);
+      ctx.fillText(st.title, st.x, y + 42);
 
       ctx.font = '500 10px "JetBrains Mono", ui-monospace, monospace';
       ctx.fillStyle = pal.inkSub;
-      ctx.fillText(isOutageAgent ? "503 超时熔断" : st.sub, st.x, y + st.h - 11);
+      ctx.fillText(isOutageAgent ? "503 超时熔断" : st.sub, st.x, y + st.h - 12);
 
       ctx.restore();
     }
@@ -594,22 +656,29 @@ export function mountLiveFlowSim(root, { onSelectLayer, onOpenNote } = {}) {
     }
   }
 
-  function hitStation(clientX, clientY) {
-    const r = canvas.getBoundingClientRect();
-    if (!r.width || !r.height) return null;
-    const lx = ((clientX - r.left) / r.width) * LOGICAL_W;
-    const ly = ((clientY - r.top) / r.height) * LOGICAL_H;
-    for (const st of STATIONS) {
-      if (lx >= st.x - st.w / 2 && lx <= st.x + st.w / 2 && ly >= st.y - st.h / 2 && ly <= st.y + st.h / 2) {
-        return st;
-      }
+  function inspectStation(st) {
+    if (!st) return;
+    selectedStation = st.id;
+    hitBtns.forEach((b) => b.classList.toggle("is-selected", b.dataset.simStation === st.id));
+    if (st.layerId) onSelectLayer?.(st.layerId);
+    const badgeCls = ["sage", "amber", "rose", "violet"].includes(st.colorKey) ? st.colorKey : "sage";
+    if (capBadge) {
+      capBadge.className = `sim-cap-badge mono ${badgeCls}`;
+      capBadge.textContent = `${st.kicker} · ${st.title}`;
     }
-    return null;
+    if (capText) capText.textContent = st.detail;
+    if (focusedNoteBtn) {
+      focusedNoteBtn.dataset.simNote = st.noteId;
+      focusedNoteBtn.textContent = `精读「${st.title}」笔记 →`;
+    }
+    draw();
   }
 
   function applyMode(nextId) {
     const mode = SIM_MODES.find((m) => m.id === nextId) || SIM_MODES[0];
     modeId = mode.id;
+    selectedStation = null;
+    hitBtns.forEach((b) => b.classList.remove("is-selected"));
     modeBtns.forEach((b) => {
       const act = b.dataset.simMode === modeId;
       b.classList.toggle("active", act);
@@ -623,10 +692,10 @@ export function mountLiveFlowSim(root, { onSelectLayer, onOpenNote } = {}) {
       capBadge.textContent = mode.badge;
     }
     if (capText) capText.textContent = mode.summary;
-    const modeNoteMap = { normal: "kp-3.3.2", noise: "kp-3.3.2", burst: "kp-4.3.2", outage: "kp-6.3.1" };
-    if (focusedNoteBtn) focusedNoteBtn.dataset.simNote = modeNoteMap[modeId] || "kp-3.3.2";
-
-    // Immediate visual burst so the user sees the switch instantly
+    if (focusedNoteBtn) {
+      focusedNoteBtn.dataset.simNote = mode.noteId;
+      focusedNoteBtn.textContent = mode.noteLabel;
+    }
     spawnWave();
     draw();
   }
@@ -644,6 +713,40 @@ export function mountLiveFlowSim(root, { onSelectLayer, onOpenNote } = {}) {
         applyMode(modeBtns[nextIdx].dataset.simMode);
         modeBtns[nextIdx]?.focus();
       }
+    });
+  });
+
+  // Wire all 9 keyboard & mouse accessible station overlay buttons
+  hitBtns.forEach((btn) => {
+    const st = stationById[btn.dataset.simStation];
+    if (!st) return;
+    const onOver = () => {
+      hoveredStation = st.id;
+      if (paused) draw();
+    };
+    const onOut = () => {
+      if (hoveredStation === st.id) {
+        hoveredStation = null;
+        if (paused) draw();
+      }
+    };
+    const onClick = () => inspectStation(st);
+    const onDblClick = () => onOpenNote?.(st.noteId);
+
+    btn.addEventListener("mouseenter", onOver);
+    btn.addEventListener("focus", onOver);
+    btn.addEventListener("mouseleave", onOut);
+    btn.addEventListener("blur", onOut);
+    btn.addEventListener("click", onClick);
+    btn.addEventListener("dblclick", onDblClick);
+
+    simCleanups.push(() => {
+      btn.removeEventListener("mouseenter", onOver);
+      btn.removeEventListener("focus", onOver);
+      btn.removeEventListener("mouseleave", onOut);
+      btn.removeEventListener("blur", onOut);
+      btn.removeEventListener("click", onClick);
+      btn.removeEventListener("dblclick", onDblClick);
     });
   });
 
@@ -667,33 +770,6 @@ export function mountLiveFlowSim(root, { onSelectLayer, onOpenNote } = {}) {
     const nid = focusedNoteBtn.dataset.simNote;
     if (nid) onOpenNote?.(nid);
   });
-
-  const onCanvasMove = (e) => {
-    const hit = hitStation(e.clientX, e.clientY);
-    const nextHover = hit?.id || null;
-    if (nextHover !== hoveredStation) {
-      hoveredStation = nextHover;
-      canvas.style.cursor = hoveredStation ? "pointer" : "default";
-      if (paused) draw();
-    }
-  };
-  const onCanvasLeave = () => {
-    if (hoveredStation) {
-      hoveredStation = null;
-      canvas.style.cursor = "default";
-      if (paused) draw();
-    }
-  };
-  const onCanvasClick = (e) => {
-    const hit = hitStation(e.clientX, e.clientY);
-    if (!hit) return;
-    if (hit.layerId) onSelectLayer?.(hit.layerId);
-    if (hit.noteId) onOpenNote?.(hit.noteId);
-  };
-
-  canvas.addEventListener("pointermove", onCanvasMove, { passive: true });
-  canvas.addEventListener("pointerleave", onCanvasLeave);
-  canvas.addEventListener("click", onCanvasClick);
 
   let io = null;
   if (typeof IntersectionObserver !== "undefined") {
@@ -738,8 +814,5 @@ export function mountLiveFlowSim(root, { onSelectLayer, onOpenNote } = {}) {
     io?.disconnect();
     mo.disconnect();
     document.removeEventListener("visibilitychange", onVis);
-    canvas.removeEventListener("pointermove", onCanvasMove);
-    canvas.removeEventListener("pointerleave", onCanvasLeave);
-    canvas.removeEventListener("click", onCanvasClick);
   });
 }

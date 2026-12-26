@@ -7,8 +7,6 @@ import { renderStudyNote, cleanupNoteReader } from "./note_view.js";
 import { renderLabsPage, setActiveLab, stopLabAnimations } from "./labs.js";
 import { renderMockInterviewStudio, cleanupMockInterview } from "./mock_interview.js";
 import {
-  mountTraceSimulator,
-  cleanupTraceSim,
   renderCapabilityRadarHtml,
   renderHeatmapAndSrsHtml,
 } from "./trace_sim.js";
@@ -342,18 +340,15 @@ function renderHome(root) {
       ${
         activeLayer
           ? `
-        <section class="arch-stage glow-card reveal-on-scroll" id="arch-stage-root" aria-label="IssueLens 全链路可交互架构舞台">
+        <section class="arch-stage glow-card reveal-on-scroll" id="arch-stage-root" aria-label="IssueLens 7 大工程层级掌握度解剖面板">
           <div class="arch-stage-top">
             <div class="arch-stage-title">
               <span class="live-pulse"></span>
-              <span>IssueLens 全栈后端 × 受控 Agent 实时架构链路</span>
-              <span class="arch-stage-hint mono" style="font-size:11.5px;color:var(--ink-muted);font-weight:500;">· 点击任意模块或发射真实请求全链路回放</span>
+              <span>7 大工程层级掌握度解剖面板</span>
+              <span class="arch-stage-hint mono" style="font-size:11.5px;color:var(--ink-muted);font-weight:500;">· 与上方活体仿真节点实时联动，点任意层级下钻核心笔记</span>
             </div>
             <span class="mono" style="font-size:11.5px;color:var(--cobalt);font-weight:600;">5,856 真数据 · 7 大工程层级</span>
           </div>
-
-          <!-- Live End-to-End Request Trace Simulator Bar -->
-          <div id="arch-trace-host"></div>
 
           <div class="arch-pipeline-wrap">
             <svg class="arch-flow-svg" viewBox="0 0 1200 24" preserveAspectRatio="none" aria-hidden="true">
@@ -579,12 +574,10 @@ function renderHome(root) {
   };
   bindInspectorNotes();
 
-  let traceCtrl = null;
-  const selectArchBtn = (btn, fromTrace = false) => {
+  const selectArchBtn = (btn) => {
     const nextId = btn.dataset.archId;
     const nextLayer = layers.find((l) => l.id === nextId);
     if (!nextLayer || !inspector) return;
-    if (!fromTrace) traceCtrl?.syncToLayer?.(nextId);
     state.activeArchId = nextId;
     archBtns.forEach((b) => {
       const act = b.dataset.archId === nextId;
@@ -596,22 +589,8 @@ function renderHome(root) {
     inspector.innerHTML = renderArchInspectorHtml(nextLayer);
     bindInspectorNotes();
   };
-  archBtns.forEach((btn) => btn.addEventListener("click", () => selectArchBtn(btn, false)));
-  bindTablistArrows(archBtns, (btn) => selectArchBtn(btn, false));
-
-  // Mount Live End-to-End Request Trace Simulator inside Architecture Stage
-  const stageRoot = root.querySelector("#arch-stage-root");
-  if (stageRoot) {
-    traceCtrl = mountTraceSimulator(
-      stageRoot,
-      layers,
-      (layerId) => {
-        const targetBtn = archBtns.find((b) => b.dataset.archId === layerId);
-        if (targetBtn) selectArchBtn(targetBtn, true);
-      },
-      (noteId) => actions.openNote(noteId)
-    );
-  }
+  archBtns.forEach((btn) => btn.addEventListener("click", () => selectArchBtn(btn)));
+  bindTablistArrows(archBtns, (btn) => selectArchBtn(btn));
 
   // Mount V6 Screen 1 (Stripe Press 3D Physical Hardcover Bookshelf) & Screen 2 (Samwho Traffic Physics Engine)
   mountBookshelf3D(root, {
@@ -624,7 +603,7 @@ function renderHome(root) {
   mountLiveFlowSim(root, {
     onSelectLayer: (layerId) => {
       const targetBtn = archBtns.find((b) => b.dataset.archId === layerId);
-      if (targetBtn) selectArchBtn(targetBtn, false);
+      if (targetBtn) selectArchBtn(targetBtn);
     },
     onOpenNote: (noteId) => actions.openNote(noteId),
   });
@@ -642,10 +621,7 @@ function renderHome(root) {
     btn.addEventListener("click", () => actions.switchView("hot100"));
   });
 
-  root.querySelector("#home-open-tomorrow")?.addEventListener("click", () => actions.openNote("kp-3.4.1"));
-  root.querySelector("#home-open-mock")?.addEventListener("click", () => actions.switchView("mock"));
   root.querySelector("#bento-start-mock")?.addEventListener("click", () => actions.switchView("mock"));
-  root.querySelector("#home-open-roadmap")?.addEventListener("click", () => actions.switchView("handbook"));
 
   root.querySelectorAll("[data-open-doc]").forEach((el) => {
     el.addEventListener("click", () => {
@@ -1399,7 +1375,6 @@ function renderCurrentView(opts = {}) {
   stopLabAnimations();
   cleanupNoteReader();
   cleanupMockInterview();
-  cleanupTraceSim();
   cleanupBookshelf3D();
   cleanupLiveFlowSim();
   cleanupHomeReveal();

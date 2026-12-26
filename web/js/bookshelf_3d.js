@@ -2,10 +2,10 @@
  * IssueLens 研习手账 V6 — Stripe Press-Inspired 3D Physical Hardcover Bookshelf
  *
  * - 4 Real 6-Face Physical 3D Hardcover Volumes (Front Jacket, Ribbed Paper Pages,
- *   Embossed Spine, Top/Bottom Edges, Back Cover & Floor Mirror Reflection)
- * - Smooth 60fps Spring-Damped Hover/Selection + Click-and-Drag 360° Free Inspection
- * - Live Pointer-Tracked Specular Metallic Foil Sheen + Breathing Gallery Ambient Lighting
- * - Zero SaaS Template Clutter · Keyboard Navigable · prefers-reduced-motion Compliant
+ *   Embossed Spine, Top/Bottom Edges, Back Cover & Ground Shadow)
+ * - Smooth 60fps Spring-Damped Hover/Selection + Continuous 360° Drag Inspection
+ * - Live Pointer-Tracked Specular Metallic Foil Sheen + Dual-Theme WCAG AA+ Foil Contrast
+ * - Clean Delegated Placard Ownership · Zero SaaS Clutter · prefers-reduced-motion Compliant
  */
 
 function escapeHtml(s) {
@@ -25,6 +25,7 @@ const VOLUME_THEMES = [
     clothBg: "linear-gradient(155deg, #0d2b26 0%, #091e1b 55%, #061412 100%)",
     spineBg: "linear-gradient(90deg, #071714 0%, #123831 38%, #0a221d 100%)",
     foil: "#5eead4",
+    paperFoil: "#0f766e",
     foilSoft: "rgba(94, 234, 212, 0.24)",
     aura: "rgba(20, 184, 166, 0.22)",
     paperAura: "rgba(15, 118, 110, 0.13)",
@@ -40,6 +41,7 @@ const VOLUME_THEMES = [
     clothBg: "linear-gradient(155deg, #102042 0%, #0b1630 55%, #070e20 100%)",
     spineBg: "linear-gradient(90deg, #070e20 0%, #173063 38%, #0c1936 100%)",
     foil: "#93c5fd",
+    paperFoil: "#1d4ed8",
     foilSoft: "rgba(147, 197, 253, 0.24)",
     aura: "rgba(59, 130, 246, 0.24)",
     paperAura: "rgba(37, 99, 235, 0.12)",
@@ -55,6 +57,7 @@ const VOLUME_THEMES = [
     clothBg: "linear-gradient(155deg, #33210b 0%, #241607 55%, #160d04 100%)",
     spineBg: "linear-gradient(90deg, #160d04 0%, #4d3110 38%, #291a08 100%)",
     foil: "#fcd34d",
+    paperFoil: "#b45309",
     foilSoft: "rgba(252, 211, 77, 0.26)",
     aura: "rgba(245, 158, 11, 0.20)",
     paperAura: "rgba(180, 100, 14, 0.12)",
@@ -70,6 +73,7 @@ const VOLUME_THEMES = [
     clothBg: "linear-gradient(155deg, #27153d 0%, #1b0e2b 55%, #11081c 100%)",
     spineBg: "linear-gradient(90deg, #11081c 0%, #3b205c 38%, #211136 100%)",
     foil: "#d8b4fe",
+    paperFoil: "#6d28d9",
     foilSoft: "rgba(216, 180, 254, 0.26)",
     aura: "rgba(168, 85, 247, 0.22)",
     paperAura: "rgba(124, 58, 237, 0.12)",
@@ -117,7 +121,7 @@ export function renderBookshelfHeroHtml({ parts, chapters, nodes, progress, tota
     <section
       class="press-hero-stage"
       id="press-hero-stage"
-      style="--stage-aura:${active?.theme.aura || "rgba(20, 184, 166, 0.22)"};--stage-paper-aura:${active?.theme.paperAura || "rgba(15, 118, 110, 0.13)"};--stage-foil:${active?.theme.foil || "#5eead4"};"
+      style="--stage-aura:${active?.theme.aura || "rgba(20, 184, 166, 0.22)"};--stage-paper-aura:${active?.theme.paperAura || "rgba(15, 118, 110, 0.13)"};--stage-foil:${active?.theme.foil || "#5eead4"};--stage-paper-foil:${active?.theme.paperFoil || "#0f766e"};"
       aria-label="IssueLens 3D 精装工程书阁"
     >
       <!-- Subtle Museum Film Grain + Breathing Overhead Gallery Spotlight -->
@@ -151,10 +155,6 @@ export function renderBookshelfHeroHtml({ parts, chapters, nodes, progress, tota
               <div
                 class="book3d-slot ${isAct ? "is-active" : ""}"
                 data-book-idx="${v.idx}"
-                data-chap-id="${escapeHtml(v.firstChapId)}"
-                data-aura="${escapeHtml(v.theme.aura)}"
-                data-paper-aura="${escapeHtml(v.theme.paperAura)}"
-                data-foil="${escapeHtml(v.theme.foil)}"
                 role="tab"
                 tabindex="${isAct ? "0" : "-1"}"
                 aria-selected="${isAct ? "true" : "false"}"
@@ -193,7 +193,8 @@ export function renderBookshelfHeroHtml({ parts, chapters, nodes, progress, tota
                         </div>
                         <div class="b3-foot-meta mono">
                           <span>${v.mastered}/${v.total} 节</span>
-                          <span>${v.pct}%</span>
+                          <span class="b3-tap-cue">点按翻开 →</span>
+                          <span class="b3-pct-val">${v.pct}%</span>
                         </div>
                       </div>
                     </div>
@@ -225,7 +226,7 @@ export function renderBookshelfHeroHtml({ parts, chapters, nodes, progress, tota
                   </div>
                 </div>
 
-                <!-- Ground Contact Shadow + Subtle Mirror Reflection -->
+                <!-- Ground Contact Shadow -->
                 <div class="book3d-shadow" aria-hidden="true"></div>
               </div>`;
               })
@@ -236,20 +237,20 @@ export function renderBookshelfHeroHtml({ parts, chapters, nodes, progress, tota
           <div class="bookshelf-hint mono" aria-hidden="true">
             <span>← / → 切换卷册</span>
             <span>·</span>
-            <span>左右拖拽当前书本可 360° 旋转观赏书脊与封底</span>
+            <span>左右拖拽当前书本可 360° 自由旋转观赏书脊与封底</span>
             <span>·</span>
             <span>点击翻开</span>
           </div>
         </div>
 
-        <!-- QUIET MUSEUM PLACARD (Dynamically synced to the focused 3D Book) -->
+        <!-- QUIET MUSEUM PLACARD (Single-Owner Event Delegation, Zero Double-Fire) -->
         ${
           active
             ? `
           <div class="press-placard" id="press-placard" aria-live="polite">
             <div class="pp-left">
               <div class="pp-meta mono" id="pp-meta">
-                <span style="color:var(--stage-foil);font-weight:700;">${escapeHtml(active.theme.vol)} / 04</span>
+                <span class="pp-vol-tag">${escapeHtml(active.theme.vol)} / 04</span>
                 <span>·</span>
                 <span>${escapeHtml(active.theme.metric)}</span>
                 <span>·</span>
@@ -261,18 +262,18 @@ export function renderBookshelfHeroHtml({ parts, chapters, nodes, progress, tota
                 ${active.chapters
                   .map(
                     (c) =>
-                      `<button type="button" class="pp-chap-link mono" data-home-chap="${escapeHtml(c.id)}">[ ${escapeHtml(c.week)} ${escapeHtml(cleanShortChap(c.title))} ]</button>`
+                      `<button type="button" class="pp-chap-link mono" data-book-chap="${escapeHtml(c.id)}">[ ${escapeHtml(c.week)} ${escapeHtml(cleanShortChap(c.title))} ]</button>`
                   )
                   .join("")}
               </div>
             </div>
 
             <div class="pp-actions">
-              <button type="button" class="press-btn-primary" id="pp-open-vol" data-open-chap="${escapeHtml(active.firstChapId)}">
+              <button type="button" class="press-btn-primary" id="pp-open-vol" data-book-chap="${escapeHtml(active.firstChapId)}">
                 <span>翻开 ${escapeHtml(active.theme.vol)} 章节地图</span>
                 <span class="pp-arrow">→</span>
               </button>
-              <button type="button" class="press-btn-ghost" id="pp-open-featured" data-open-note="${escapeHtml(active.theme.featuredNoteId)}">
+              <button type="button" class="press-btn-ghost" id="pp-open-featured" data-book-note="${escapeHtml(active.theme.featuredNoteId)}">
                 <span>直达本卷精讲：${escapeHtml(active.theme.featuredNoteLabel)}</span>
               </button>
               <button type="button" class="press-btn-scroll mono" id="pp-scroll-sim">
@@ -311,6 +312,9 @@ export function mountBookshelf3D(root, { parts, chapters, nodes, onOpenChapter, 
   const reducedMotion = Boolean(window.matchMedia?.("(prefers-reduced-motion: reduce)")?.matches);
   const totalMastered = (nodes || []).filter((n) => n.status === "mastered").length;
 
+  const isCompact = () => window.innerWidth <= 960;
+  const activeLift = () => (isCompact() ? { tz: 14, ty: -4 } : { tz: 56, ty: -12 });
+
   const volumes = (parts || []).slice(0, 4).map((part, idx) => {
     const theme = VOLUME_THEMES[idx] || VOLUME_THEMES[0];
     const pChaps = (chapters || []).filter((c) => c.partId === part.id);
@@ -324,17 +328,18 @@ export function mountBookshelf3D(root, { parts, chapters, nodes, onOpenChapter, 
   });
 
   let activeIdx = 0;
+  const initLift = activeLift();
 
   // Per-book spring physics state
   const physics = slots.map((_, i) => ({
     rx: i === 0 ? 2 : 0,
     ry: i === 0 ? -8 : -30,
-    tz: i === 0 ? 52 : 0,
-    ty: i === 0 ? -10 : 0,
+    tz: i === 0 ? initLift.tz : 0,
+    ty: i === 0 ? initLift.ty : 0,
     targetRx: i === 0 ? 2 : 0,
     targetRy: i === 0 ? -8 : -30,
-    targetTz: i === 0 ? 52 : 0,
-    targetTy: i === 0 ? -10 : 0,
+    targetTz: i === 0 ? initLift.tz : 0,
+    targetTy: i === 0 ? initLift.ty : 0,
     dragSpin: 0,
   }));
 
@@ -351,12 +356,14 @@ export function mountBookshelf3D(root, { parts, chapters, nodes, onOpenChapter, 
   const ppChaps = root.querySelector("#pp-chaps");
   const ppOpenVol = root.querySelector("#pp-open-vol");
   const ppOpenFeatured = root.querySelector("#pp-open-featured");
+  const ppScrollSim = root.querySelector("#pp-scroll-sim");
 
   function updateTargets() {
+    const lift = activeLift();
     physics.forEach((p, i) => {
       if (i === activeIdx) {
-        p.targetTz = 56;
-        p.targetTy = -12;
+        p.targetTz = lift.tz;
+        p.targetTy = lift.ty;
         if (!dragging) {
           p.targetRy = -8 + p.dragSpin;
           p.targetRx = 2;
@@ -430,6 +437,7 @@ export function mountBookshelf3D(root, { parts, chapters, nodes, onOpenChapter, 
     stage.style.setProperty("--stage-aura", vol.theme.aura);
     stage.style.setProperty("--stage-paper-aura", vol.theme.paperAura);
     stage.style.setProperty("--stage-foil", vol.theme.foil);
+    stage.style.setProperty("--stage-paper-foil", vol.theme.paperFoil);
 
     slots.forEach((s, i) => {
       const act = i === activeIdx;
@@ -440,7 +448,7 @@ export function mountBookshelf3D(root, { parts, chapters, nodes, onOpenChapter, 
 
     if (ppMeta) {
       ppMeta.innerHTML = `
-        <span style="color:var(--stage-foil);font-weight:700;">${escapeHtml(vol.theme.vol)} / 04</span>
+        <span class="pp-vol-tag">${escapeHtml(vol.theme.vol)} / 04</span>
         <span>·</span>
         <span>${escapeHtml(vol.theme.metric)}</span>
         <span>·</span>
@@ -452,19 +460,16 @@ export function mountBookshelf3D(root, { parts, chapters, nodes, onOpenChapter, 
       ppChaps.innerHTML = vol.chapters
         .map(
           (c) =>
-            `<button type="button" class="pp-chap-link mono" data-home-chap="${escapeHtml(c.id)}">[ ${escapeHtml(c.week)} ${escapeHtml(cleanShortChap(c.title))} ]</button>`
+            `<button type="button" class="pp-chap-link mono" data-book-chap="${escapeHtml(c.id)}">[ ${escapeHtml(c.week)} ${escapeHtml(cleanShortChap(c.title))} ]</button>`
         )
         .join("");
-      ppChaps.querySelectorAll("[data-home-chap]").forEach((btn) => {
-        btn.addEventListener("click", () => onOpenChapter?.(btn.dataset.homeChap));
-      });
     }
     if (ppOpenVol) {
-      ppOpenVol.dataset.openChap = vol.firstChapId;
+      ppOpenVol.dataset.bookChap = vol.firstChapId;
       ppOpenVol.innerHTML = `<span>翻开 ${escapeHtml(vol.theme.vol)} 章节地图</span><span class="pp-arrow">→</span>`;
     }
     if (ppOpenFeatured) {
-      ppOpenFeatured.dataset.openNote = vol.theme.featuredNoteId;
+      ppOpenFeatured.dataset.bookNote = vol.theme.featuredNoteId;
       ppOpenFeatured.innerHTML = `<span>直达本卷精讲：${escapeHtml(vol.theme.featuredNoteLabel)}</span>`;
     }
 
@@ -504,7 +509,8 @@ export function mountBookshelf3D(root, { parts, chapters, nodes, onOpenChapter, 
       if (dragging && idx === activeIdx) {
         const dx = e.clientX - dragStartX;
         if (Math.abs(dx) > 6) dragMoved = true;
-        const spin = Math.max(-175, Math.min(175, dragBaseSpin + dx * 0.65));
+        // Continuous unconstrained 360° drag rotation!
+        const spin = dragBaseSpin + dx * 0.72;
         physics[idx].dragSpin = spin;
         physics[idx].targetRy = -8 + spin;
         startLoop();
@@ -521,10 +527,11 @@ export function mountBookshelf3D(root, { parts, chapters, nodes, onOpenChapter, 
       if (dragging) {
         dragging = false;
         slot.releasePointerCapture?.(e.pointerId);
-        // Snap gently back to front-facing if spun less than 30 deg, or hold if user inspected spine/back
-        if (Math.abs(physics[idx].dragSpin) < 28) {
-          physics[idx].dragSpin = 0;
-          physics[idx].targetRy = -8;
+        // Normalize nearest full turn; snap gently if within ±26° of front-facing
+        const mod = ((physics[idx].dragSpin % 360) + 540) % 360 - 180;
+        if (Math.abs(mod) < 26) {
+          physics[idx].dragSpin -= mod;
+          physics[idx].targetRy = -8 + physics[idx].dragSpin;
           startLoop();
         }
       }
@@ -597,23 +604,39 @@ export function mountBookshelf3D(root, { parts, chapters, nodes, onOpenChapter, 
     });
   });
 
-  // Placard Actions
-  ppOpenVol?.addEventListener("click", () => {
-    const cid = ppOpenVol.dataset.openChap || volumes[activeIdx]?.firstChapId;
+  // Single-Owner Delegated Placard Handlers (registered cleanly for teardown!)
+  const onChapsClick = (e) => {
+    const btn = e.target?.closest?.("[data-book-chap]");
+    if (btn?.dataset.bookChap) onOpenChapter?.(btn.dataset.bookChap);
+  };
+  const onOpenVolClick = () => {
+    const cid = ppOpenVol?.dataset.bookChap || volumes[activeIdx]?.firstChapId;
     if (cid) onOpenChapter?.(cid);
-  });
-  ppOpenFeatured?.addEventListener("click", () => {
-    const nid = ppOpenFeatured.dataset.openNote || volumes[activeIdx]?.theme.featuredNoteId;
+  };
+  const onOpenFeatClick = () => {
+    const nid = ppOpenFeatured?.dataset.bookNote || volumes[activeIdx]?.theme.featuredNoteId;
     if (nid) onOpenNote?.(nid);
-  });
-  root.querySelector("#pp-scroll-sim")?.addEventListener("click", () => {
+  };
+  const onScrollSimClick = () => {
     const sim = root.querySelector("#samwho-sim-section");
     if (sim) sim.scrollIntoView({ behavior: reducedMotion ? "auto" : "smooth", block: "start" });
-  });
+  };
+  const onResize = () => updateTargets();
+
+  ppChaps?.addEventListener("click", onChapsClick);
+  ppOpenVol?.addEventListener("click", onOpenVolClick);
+  ppOpenFeatured?.addEventListener("click", onOpenFeatClick);
+  ppScrollSim?.addEventListener("click", onScrollSimClick);
+  window.addEventListener("resize", onResize, { passive: true });
 
   renderInstant();
 
   bookshelfCleanup.push(() => {
     if (rafId) cancelAnimationFrame(rafId);
+    ppChaps?.removeEventListener("click", onChapsClick);
+    ppOpenVol?.removeEventListener("click", onOpenVolClick);
+    ppOpenFeatured?.removeEventListener("click", onOpenFeatClick);
+    ppScrollSim?.removeEventListener("click", onScrollSimClick);
+    window.removeEventListener("resize", onResize);
   });
 }
