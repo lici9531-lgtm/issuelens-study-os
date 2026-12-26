@@ -39,7 +39,10 @@
           <svg class="ui-ico" viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/></svg>
           <kbd>⌘K</kbd>
         </button>
-        <button type="button" class="nav-cta-btn" id="btn-open-capture" title="反重力对话一键速记入库、导出手册与可选 AI 设置 (⌘J)">
+        <button type="button" class="nav-icon-btn mono" id="btn-open-acp" title="直连本机官方反重力 (agy acp) 实时追问与答疑（仅本机 localhost）" hidden>
+          <span>⚡ 问反重力</span>
+        </button>
+        <button type="button" class="nav-cta-btn" id="btn-open-capture" title="反重力对话一键速记入库、周复盘 PDF 提示词与可选 AI 设置 (⌘J)">
           <svg class="ui-ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M13 2L4 14h7l-1 8 9-12h-7l1-8z"/></svg>
           <span>速记</span>
         </button>
@@ -324,7 +327,7 @@
             <div class="mono" style="font-size:10.5px;color:var(--cobalt);font-weight:700;margin-bottom:5px;">WEEKLY REVIEW &amp; GEMINI PDF PROMPT STUDIO · 精准按周复盘不臃肿</div>
             <h4 style="margin:0 0 6px;font-size:15px;">周末一键生成网页版 Gemini 专题 PDF 提示词 + 按周精准导出</h4>
             <p style="margin:0 0 10px;font-size:12.8px;color:var(--ink-secondary);line-height:1.65;">
-              按周次精准隔离，绝不越叠越多：自动只打包<strong>所选周次</strong>的已学节点、你的费曼复述、`issuelens-sync` 同步避坑点、模面薄弱雷达与当周 Hot 100 进度。
+              按周次精准隔离，绝不越叠越多：自动只打包<strong>所选周次</strong>的已学节点、你的费曼复述、<code>issuelens-sync</code> 同步避坑点、模面薄弱雷达与当周 Hot 100 进度。
             </p>
             <div class="field" style="margin-bottom:10px;">
               <label class="field-lbl" for="pdf-week-select">选择复盘周次</label>
@@ -335,8 +338,8 @@
               <button type="button" class="btn-solid" style="padding:9px 14px;font-size:12.8px;" id="btn-copy-weekly-pdf-prompt">📋 复制该周 Gemini 专题 PDF 提示词 + 素材</button>
               <a class="btn-outline" style="display:inline-flex;padding:8.5px 13px;font-size:12.5px;" id="btn-download-weekly-md" href="/api/export/handbook?week=all" download>下载该周复盘手册 (.md) ↓</a>
             </div>
-            <details class="drill-hint" style="margin-top:10px;">
-              <summary>展开查看即将复制给网页版 Gemini 的完整提示词</summary>
+            <details class="pdf-preview-details" style="margin-top:10px;">
+              <summary>查看即将复制给网页版 Gemini 的完整提示词</summary>
               <pre class="cap-cmd-box mono" id="pdf-prompt-preview" style="max-height:220px;overflow:auto;white-space:pre-wrap;margin-top:8px;font-size:11.5px;"></pre>
             </details>
           </div>
@@ -360,8 +363,12 @@
         </div>
       </div>
 
-      <!-- TAB 3: Optional BYO-LLM Settings -->
+      <!-- TAB 3: Optional BYO-LLM Settings & Local Official agy acp Status -->
       <div id="cap-pane-settings" hidden>
+        <div class="cap-guide-card" style="margin-bottom:14px;border-color:var(--sage-border);">
+          <div class="mono" style="font-size:10.5px;color:var(--sage);font-weight:700;margin-bottom:5px;">OFFICIAL LOCAL ANTIGRAVITY · AGY ACP PROTOCOL</div>
+          <div id="set-acp-status" style="font-size:12.8px;color:var(--ink-secondary);line-height:1.65;">正在检测本机官方 agy CLI...</div>
+        </div>
         <form id="cap-settings-form" class="sheet-form">
           <p style="margin:0;font-size:13px;color:var(--ink-secondary);line-height:1.68;">
             <strong>完全可选</strong>：不填任何 Key 时，网站 100% 离线可用，且每个节点与模拟面试都支持<strong>一键复制 Prompt 扔回反重力使用你的现有订阅</strong>。若你希望在手机/平板脱离反重力直接点击「AI 面试官逐句批改」或「AI 自动提炼聊天卡片」，可在此填入个人 OpenAI-Compatible API Key（仅加密级权限保存在本机 <code>storage/secrets.json</code>，已加入 <code>.gitignore</code>）。
@@ -414,6 +421,49 @@
       </form>
     </div>
   </div>
+
+  <!-- ==================== OFFICIAL LOCAL `agy acp` SLIDE-OVER STUDY COACH DRAWER ==================== -->
+  <aside class="acp-drawer" id="acp-drawer" role="dialog" aria-label="本机官方反重力实时拷打与答疑抽屉" hidden>
+    <div class="acp-head">
+      <div style="min-width:0;">
+        <div style="display:flex;align-items:center;gap:7px;">
+          <span class="live-pulse"></span>
+          <strong style="font-size:14.5px;">本机反重力 · ACP 实时私教</strong>
+          <span class="mono acp-tier-pill" id="acp-tier-badge">agy acp</span>
+        </div>
+        <div class="mono" style="font-size:10.5px;color:var(--ink-muted);margin-top:2px;">官方协议直连 · 零 Token 提取 · 仅聊天只读安全模式</div>
+      </div>
+      <div style="display:flex;align-items:center;gap:6px;flex-shrink:0;">
+        <button type="button" class="pill-action mono" id="btn-acp-new" title="开启全新干净会话">新对话</button>
+        <button type="button" class="btn-close-x" id="btn-close-acp" aria-label="关闭反重力抽屉">×</button>
+      </div>
+    </div>
+
+    <div class="acp-toolbar">
+      <label class="mono" for="acp-model-select" style="font-size:10.5px;color:var(--ink-muted);flex-shrink:0;">MODEL</label>
+      <select id="acp-model-select" class="acp-model-select" aria-label="选择反重力模型">
+        <option value="">自动（默认订阅模型）</option>
+      </select>
+    </div>
+
+    <div class="acp-anchor-bar" id="acp-anchor-bar" hidden></div>
+
+    <div class="acp-messages" id="acp-messages" aria-live="polite"></div>
+
+    <form class="acp-composer" id="acp-form">
+      <textarea id="acp-input" rows="2" placeholder="输入你的回答或追问（Enter 发送，Shift+Enter 换行）..."></textarea>
+      <div class="acp-composer-foot">
+        <div style="display:flex;align-items:center;gap:6px;">
+          <button type="button" class="pill-action" id="btn-acp-voice" title="零费用浏览器语音口述">🎙️</button>
+          <button type="button" class="pill-action" id="btn-acp-harvest" disabled>⚡ 沉淀本轮收获到笔记</button>
+        </div>
+        <div style="display:flex;align-items:center;gap:6px;">
+          <button type="button" class="btn-outline" id="btn-acp-stop" style="padding:7px 12px;font-size:12.5px;" hidden>停止</button>
+          <button type="submit" class="btn-solid" id="btn-acp-send" style="padding:7px 14px;font-size:12.5px;">发送 →</button>
+        </div>
+      </div>
+    </form>
+  </aside>
 
   <!-- ==================== DIAGRAM LIGHTBOX ==================== -->
   <div class="modal-mask lightbox-mask" id="lightbox-modal" hidden>

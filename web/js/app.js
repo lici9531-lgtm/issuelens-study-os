@@ -25,6 +25,7 @@ import {
   renderDailyFocusHtml,
   initQuickCaptureModal,
 } from "./quick_capture.js";
+import { initAcpDrawer } from "./acp_drawer.js";
 import { highlightCode } from "./highlighter.js";
 
 let homeRevealObserver = null;
@@ -1393,10 +1394,18 @@ function renderCurrentView(opts = {}) {
 }
 
 let quickCaptureCtrl = null;
+let acpDrawerCtrl = null;
 
 const actions = {
   toast,
   apiPost,
+  isAcpAvailable() {
+    return Boolean(acpDrawerCtrl?.isAvailable?.());
+  },
+  openAcpDrawer(opts = {}) {
+    closeMobileMenu();
+    acpDrawerCtrl?.open(opts);
+  },
   openQuickCapture(opts = {}) {
     closeMobileMenu();
     quickCaptureCtrl?.open(opts);
@@ -1727,15 +1736,26 @@ function initSearch() {
       if (quickCaptureCtrl?.isOpen?.()) quickCaptureCtrl.close();
       else actions.openQuickCapture({ keepText: true });
     } else if (e.key === "Escape") {
-      close();
-      closeMobileMenu();
-      quickCaptureCtrl?.close();
-      document.getElementById("create-modal").hidden = true;
-      if (!importState.uploading) document.getElementById("import-modal").hidden = true;
+      // Dismiss ONLY the topmost visible overlay in z-index priority order
       const lbEl = document.getElementById("lightbox-modal");
+      const createEl = document.getElementById("create-modal");
+      const importEl = document.getElementById("import-modal");
+      const mobileEl = document.getElementById("mobile-nav-sheet");
       if (lbEl && !lbEl.hidden) {
         lbEl.hidden = true;
         actions._lastFocus?.focus?.();
+      } else if (!modal.hidden) {
+        close();
+      } else if (quickCaptureCtrl?.isOpen?.()) {
+        quickCaptureCtrl.close();
+      } else if (createEl && !createEl.hidden) {
+        createEl.hidden = true;
+      } else if (importEl && !importEl.hidden) {
+        if (!importState.uploading) importEl.hidden = true;
+      } else if (mobileEl && !mobileEl.hidden) {
+        closeMobileMenu();
+      } else if (acpDrawerCtrl?.isOpen?.()) {
+        acpDrawerCtrl.close();
       }
     }
   });
@@ -1959,6 +1979,13 @@ async function boot() {
     },
   });
   document.getElementById("btn-open-capture")?.addEventListener("click", () => actions.openQuickCapture());
+
+  // Official Local `agy acp` Slide-Over Drawer (localhost-only, zero token extraction)
+  acpDrawerCtrl = initAcpDrawer({
+    toast,
+    openQuickCapture: (opts) => actions.openQuickCapture(opts),
+  });
+  await acpDrawerCtrl.refreshStatus();
 
   // Create Note Modal
   document.getElementById("btn-open-create").addEventListener("click", () => actions.openCreateModal());

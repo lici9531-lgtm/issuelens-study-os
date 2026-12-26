@@ -35,6 +35,7 @@ from typing import Any
 
 from PIL import Image
 
+from acp_bridge import ACP_BRIDGE, is_local_acp_allowed
 from knowledge_content import get_rich_note, pick_svg_diagram
 from knowledge_deep_v3 import ARCHITECTURE_LAYERS, ensure_v3_defaults_for_custom
 from knowledge_market_gaps import get_market_gap_nodes, infer_interview_freq
@@ -936,6 +937,11 @@ class StudyHandbookHandler(BaseHTTPRequestHandler):
             self._send_json({"error": "unauthorized", "authRequired": True}, 401)
             return
 
+        if route == "/api/acp/status":
+            peer_ip = str(self.client_address[0]) if self.client_address else ""
+            self._send_json(ACP_BRIDGE.status(self.headers, peer_ip))
+            return
+
         if route == "/api/settings":
             cfg = load_ai_settings()
             self._send_json({
@@ -949,8 +955,16 @@ class StudyHandbookHandler(BaseHTTPRequestHandler):
 
         if route == "/api/export/handbook":
             raw_week = (qs.get("week", ["all"])[0] or "all").strip().upper()
-            week_filter = raw_week if re.fullmatch(r"W\d{2}", raw_week) else None
-            md = build_markdown_export(build_bootstrap_payload(), week=week_filter).encode("utf-8")
+            m_short = re.fullmatch(r"W(\d)", raw_week)
+            if m_short:
+                raw_week = f"W0{m_short.group(1)}"
+            bootstrap = build_bootstrap_payload()
+            valid_weeks = {str(c.get("week", "")).upper() for c in bootstrap.get("chapters", []) if c.get("week")}
+            if raw_week != "ALL" and raw_week not in valid_weeks:
+                self._send_json({"error": f"无效周次参数: {raw_week}（可选 all 或 {', '.join(sorted(valid_weeks))}）"}, 400)
+                return
+            week_filter = None if raw_week == "ALL" else raw_week
+            md = build_markdown_export(bootstrap, week=week_filter).encode("utf-8")
             date_tag = time.strftime("%Y%m%d")
             fname = f"IssueLens-{week_filter}-weekly-review-{date_tag}.md" if week_filter else f"IssueLens-interview-handbook-{date_tag}.md"
             self.send_response(200)
@@ -1194,6 +1208,87 @@ class StudyHandbookHandler(BaseHTTPRequestHandler):
 
         if route.startswith("/api/") and not check_request_auth(self.headers):
             self._send_json({"error": "unauthorized", "authRequired": True}, 401)
+            return
+
+        if route.startswith("/api/acp/"):
+            ct_hdr = str(self.headers.get("Content-Type", "") or "").lower()
+            if not ct_hdr.startswith("application/json"):
+                self._send_json({"error": "Content-Type must be application/json"}, 415)
+                return
+            peer_ip = str(self.client_address[0]) if self.client_address else ""
+            allowed, reason = is_local_acp_allowed(self.headers, peer_ip)
+            if not allowed:
+                self._send_json({"error": reason, "available": False}, 403)
+                return
+
+            if route == "/api/acp/session/new":
+                model_id = str(body.get("modelId", "") or "").strip()[:80] or None
+                try:
+                    info = ACP_BRIDGE.create_session(model_id=model_id)
+                    self._send_json({"ok": True, **info})
+                except Exception as exc:
+                    self._send_json({"error": f"启动本机 agy acp 会话失败: {exc}"}, 500)
+                return
+
+            if route == "/api/acp/session/model":
+                sid = str(body.get("sessionId", "") or "").strip()
+                mid = str(body.get("modelId", "") or "").strip()
+                if not sid or not mid:
+                    self._send_json({"error": "missing sessionId or modelId"}, 400)
+                    return
+                try:
+                    self._send_json(ACP_BRIDGE.set_model(sid, mid))
+                except LookupError:
+                    self._send_json({"error": "session_expired"}, 410)
+                except Exception as exc:
+                    self._send_json({"error": str(exc)}, 500)
+                return
+
+            if route == "/api/acp/session/cancel":
+                sid = str(body.get("sessionId", "") or "").strip()
+                if sid:
+                    ACP_BRIDGE.cancel_session(sid)
+                self._send_json({"ok": True})
+                return
+
+            if route == "/api/acp/session/close":
+                sid = str(body.get("sessionId", "") or "").strip()
+                if sid:
+                    ACP_BRIDGE.close_session(sid)
+                self._send_json({"ok": True})
+                return
+
+            if route == "/api/acp/prompt/stream":
+                sid = str(body.get("sessionId", "") or "").strip()
+                prompt_text = str(body.get("prompt", "") or "").strip()
+                if not sid or not prompt_text:
+                    self._send_json({"error": "missing sessionId or prompt"}, 400)
+                    return
+                if len(prompt_text) > 16000:
+                    prompt_text = prompt_text[:16000]
+                self.send_response(200)
+                self.send_header("Content-Type", "text/event-stream; charset=utf-8")
+                self.send_header("Cache-Control", "no-store")
+                self.send_header("Connection", "close")
+                self.send_header("X-Accel-Buffering", "no")
+                self.end_headers()
+                try:
+                    for ev in ACP_BRIDGE.stream_prompt(sid, prompt_text):
+                        chunk = f"data: {json.dumps(ev, ensure_ascii=False)}\n\n".encode("utf-8")
+                        self.wfile.write(chunk)
+                        self.wfile.flush()
+                except (BrokenPipeError, ConnectionResetError):
+                    pass
+                except Exception as exc:
+                    try:
+                        err_ev = f"data: {json.dumps({'type': 'error', 'message': str(exc)}, ensure_ascii=False)}\n\n".encode("utf-8")
+                        self.wfile.write(err_ev)
+                        self.wfile.flush()
+                    except Exception:
+                        pass
+                return
+
+            self._send_json({"error": "Unknown ACP route"}, 404)
             return
 
         if route == "/api/settings":
@@ -1803,12 +1898,14 @@ class StudyHandbookHandler(BaseHTTPRequestHandler):
 def main() -> None:
     port = int(os.environ.get("PORT", "8765"))
     server = ThreadingHTTPServer(("0.0.0.0", port), StudyHandbookHandler)
+    server.daemon_threads = True
     print(f"IssueLens 研习手账 running at http://localhost:{port} (Desktop + Downloads PDFs synced)", flush=True)
     try:
         server.serve_forever()
     except KeyboardInterrupt:
         pass
     finally:
+        ACP_BRIDGE.shutdown()
         server.server_close()
 
 

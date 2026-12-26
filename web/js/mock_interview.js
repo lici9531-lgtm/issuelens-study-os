@@ -490,7 +490,7 @@ export function renderMockInterviewStudio(root, appData, actions, opts = {}) {
     unbindKeys();
     activeKeyHandler = (e) => {
       if (phase !== "active" || myEpoch !== mountEpoch) return;
-      if (document.querySelector(".modal-mask:not([hidden]), #mobile-nav-sheet:not([hidden])")) return;
+      if (document.querySelector(".modal-mask:not([hidden]), #mobile-nav-sheet:not([hidden]), #acp-drawer:not([hidden])")) return;
       const tag = e.target?.tagName;
       if (tag === "TEXTAREA" || tag === "INPUT" || tag === "SELECT" || e.target?.isContentEditable) return;
       if (e.metaKey || e.ctrlKey || e.altKey) return;
@@ -1025,6 +1025,7 @@ export function renderMockInterviewStudio(root, appData, actions, opts = {}) {
                        : ""
                    }
                    <div class="mock-ai-toolbar">
+                     ${actions.isAcpAvailable?.() ? `<button type="button" class="btn-solid" style="padding:7.5px 13px;font-size:12.5px;" id="btn-mock-acp-grade">⚡ 本机反重力 (ACP) 实时批改 &amp; 追问</button>` : ""}
                      <button type="button" class="pill-action" id="btn-mock-copy-agy">📋 复制给反重力订阅深度追问（0 费用）</button>
                      <button type="button" class="pill-action" id="btn-mock-ai-grade">✨ 可选 AI 面试官逐句批改 &amp; 二面反问</button>
                      ${q.nodeId ? `<button type="button" class="pill-action" id="btn-mock-open-node">精读关联节点 →</button>` : ""}
@@ -1162,6 +1163,16 @@ export function renderMockInterviewStudio(root, appData, actions, opts = {}) {
       unbindKeys();
       stopSpeechRec();
       actions.openNote(q.nodeId);
+    });
+    root.querySelector("#btn-mock-acp-grade")?.addEventListener("click", () => {
+      actions.openAcpDrawer?.({
+        fresh: true,
+        nodeId: q.nodeId,
+        title: `${q.nodeWeek} · ${q.nodeCode} ${q.nodeTitle}`,
+        initialPrompt: buildAntigravityMockGradePrompt(q, recallDraft.trim(), { acpReadOnly: true }),
+        displayPrompt: `【本机反重力实时批改 & 追问】${q.prompt}`,
+        autoSend: true,
+      });
     });
     root.querySelector("#btn-mock-copy-agy")?.addEventListener("click", () => {
       actions.copyText?.(

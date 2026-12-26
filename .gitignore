@@ -7,4 +7,5 @@ storage/*.bak
 storage/secrets.json
 storage/.session_secret
 storage/bundle/
+storage/acp_sandbox/
 .env

@@ -11,5 +11,6 @@ storage/user_state.json
 storage/*.bak
 storage/.bundle_staging
 storage/.bundle_old
+storage/acp_sandbox/
 storage/imported_docs/*
 web/assets/imported/*

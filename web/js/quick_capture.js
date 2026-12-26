@@ -170,30 +170,36 @@ export function renderDailyFocusHtml(appData) {
  * Build a ready-to-paste Antigravity 3-round grilling prompt for any study node
  * (zero extra API cost — runs natively on the user's Antigravity subscription!).
  */
-export function buildAntigravityGrillPrompt(node) {
+export function buildAntigravityGrillPrompt(node, opts = {}) {
   const rich = node?.rich || {};
   const freq = node?.interviewFreq || "A";
   const kps = (rich.interviewTree || [])
     .flatMap((t) => t.keyPoints || [])
     .slice(0, 6)
     .join(" / ");
+  const closingStep = opts.acpReadOnly
+    ? `3. 3 轮结束后按 0–100 分打分，并用简洁结构化 Markdown 总结我的核心盲区与补充避坑点（注意：当前为只读纯聊天拷打模式，请勿调用文件或命令工具，我会直接点底部按钮一键沉淀回节点 ${node.id}）。`
+    : `3. 3 轮结束后按 0–100 分打分，如果发现我的知识盲区或补充案例，请直接用 issuelens-sync 技能以 mode="append" 追加保存到节点 ${node.id} 中！`;
   return [
     `请你扮演字节跳动/腾讯 2026 届「后端 + AI Agent 应用实习」一面/二面面试官，针对知识点【${node.week} ${node.code} ${node.title}】（${freq} 级考频）对我做严格的 3 轮递进拷打：`,
     `1. 每次只问 1 题，等我作答后再挑刺并追问下一层（不要一次性剧透答案！）；`,
     `2. 重点考核底层机制、并发/故障边界以及与我 IssueLens 项目的结合（参考采分方向：${kps || "底层原理 / 生产排坑 / 量化权衡"}）；`,
-    `3. 3 轮结束后按 0–100 分打分，如果发现我的知识盲区或补充案例，请直接用 issuelens-sync 技能以 mode="append" 追加保存到节点 ${node.id} 中！`,
+    closingStep,
     `现在请出第 1 题。`,
   ].join("\n");
 }
 
-export function buildAntigravityMockGradePrompt(q, draft) {
+export function buildAntigravityMockGradePrompt(q, draft, opts = {}) {
+  const closingLine = opts.acpReadOnly
+    ? `请指出我漏掉的核心采分点或逻辑漏洞，给出 0–100 分，再顺着我的薄弱处追问 1 道二面深挖题（当前为只读纯聊天批改模式，请勿调用文件或命令工具，我会点底部按钮一键沉淀避坑点）。`
+    : `请指出我漏掉的核心采分点或逻辑漏洞，给出 0–100 分，再顺着我的薄弱处追问 1 道二面深挖题；如果总结出新避坑点，可直接调用 issuelens-sync 技能追加到节点 ${q.nodeId}！`;
   return [
     `请你扮演字节跳动/腾讯资深「后端 + AI Agent 实习」面试官，严格批改下面这道模拟面试题的我的口述草稿：`,
     `【原题】${q.prompt}`,
     `【所属节点】${q.nodeId} (${q.nodeWeek} ${q.nodeCode} ${q.nodeTitle})`,
     `【参考采分点】${(q.keyPoints || []).join(" / ")}`,
     `【我的口述草稿】${draft || "（我刚口头回答了，请先按 3 层标准追问我检验是否真懂）"}`,
-    `请指出我漏掉的核心采分点或逻辑漏洞，给出 0–100 分，再顺着我的薄弱处追问 1 道二面深挖题；如果总结出新避坑点，可直接调用 issuelens-sync 技能追加到节点 ${q.nodeId}！`,
+    closingLine,
   ].join("\n");
 }
 
@@ -216,7 +222,9 @@ export function buildWeeklyGeminiPdfPrompt(appData, weekKey = "all") {
   const mastered = nodes.filter((n) => n.status === "mastered");
   const partial = nodes.filter((n) => n.status === "partial");
   const weakNodes = nodes.filter((n) => weakSet.has(n.id));
-  const noted = nodes.filter((n) => (n.userNote || "").trim() || n.isCustom || n.hasAppendedNotes);
+  const noted = nodes.filter(
+    (n) => (n.userNote || "").trim() || (n.codeSnippet || "").trim() || n.isCustom || n.hasAppendedNotes
+  );
   const sTodo = nodes.filter((n) => n.interviewFreq === "S" && n.status !== "mastered");
 
   const hotWeek = isSpecific ? (appData?.hot100?.weeks || []).find((w) => w.week === wk) : null;
@@ -249,11 +257,15 @@ export function buildWeeklyGeminiPdfPrompt(appData, weekKey = "all") {
   }
 
   if (mastered.length > 0 || partial.length > 0) {
-    blocks.push(``, `#### 2. 本阶段已学节点（[x] 真过关 / [~] 初过待巩固）`);
-    [...partial, ...mastered].slice(0, 30).forEach((n) => {
+    const studiedList = [...partial, ...mastered];
+    blocks.push(``, `#### 2. 本阶段已学节点（[x] 真过关 / [~] 初过待巩固，共 ${studiedList.length} 篇）`);
+    studiedList.slice(0, 30).forEach((n) => {
       const st = n.status === "mastered" ? "[x]" : "[~]";
       blocks.push(`- ${st} **${n.code}**（${n.interviewFreq || "A"}级）${n.title}`);
     });
+    if (studiedList.length > 30) {
+      blocks.push(`- ...（及另外 ${studiedList.length - 30} 篇已学节点，完整版见导出 .md）`);
+    }
   }
 
   if (noted.length > 0) {
@@ -261,11 +273,15 @@ export function buildWeeklyGeminiPdfPrompt(appData, weekKey = "all") {
     noted.slice(0, 18).forEach((n) => {
       blocks.push(`- **${n.code} ${n.title}**`);
       if ((n.userNote || "").trim()) blocks.push(`  - 费曼复述：${n.userNote.trim().slice(0, 420)}`);
+      if ((n.codeSnippet || "").trim()) blocks.push(`  - 我的代码/命令：\`${n.codeSnippet.trim().slice(0, 260).replace(/\n+/g, " ; ")}\``);
       (n.appendedSections || []).slice(0, 3).forEach((sec) => {
         blocks.push(`  - 同步补充「${sec.title}」：${String(sec.body || "").slice(0, 320)}`);
       });
-      if (n.isCustom && n.rich?.intuition) {
-        blocks.push(`  - 自建同步卡直觉：${n.rich.intuition.slice(0, 320)}`);
+      if (n.isCustom) {
+        if (n.rich?.intuition) blocks.push(`  - 自建同步卡直觉：${n.rich.intuition.slice(0, 260)}`);
+        (n.rich?.deepSections || []).slice(0, 3).forEach((sec) => {
+          blocks.push(`  - 要点「${sec.title}」：${String(sec.body || "").slice(0, 260)}`);
+        });
       }
     });
   }
@@ -277,6 +293,12 @@ export function buildWeeklyGeminiPdfPrompt(appData, weekKey = "all") {
       const mark = st === "blind_ac" ? "[x] 盲敲稳过" : st === "reviewed" ? "[~] 看解 AC 待盲敲" : "[ ] 待刷";
       blocks.push(`- ${mark} · ${p.label || p.id}`);
     });
+  } else if (!isSpecific) {
+    const dueHotAll = Object.entries(hMap).filter(([, st]) => st === "reviewed");
+    if (dueHotAll.length > 0) {
+      blocks.push(``, `#### 4. Hot 100 待 48h 盲敲清账清单（共 ${dueHotAll.length} 题）`);
+      dueHotAll.slice(0, 20).forEach(([pid]) => blocks.push(`- [~] ${pid}`));
+    }
   }
 
   if (sTodo.length > 0) {
@@ -345,7 +367,10 @@ export function initQuickCaptureModal({ getAppData, apiPost, toast, onIngested, 
     if (!data || !pdfWeekSelect) return;
     const chapters = data.chapters || [];
     const weeks = Array.from(new Set(chapters.map((c) => c.week).filter(Boolean)));
-    if (!pdfWeekSelect.options.length) {
+    const prevVal = pdfWeekSelect.value;
+    const weeksSig = weeks.join(",");
+    if (pdfWeekSelect.dataset.weeksSig !== weeksSig) {
+      pdfWeekSelect.dataset.weeksSig = weeksSig;
       pdfWeekSelect.innerHTML = [
         ...weeks.map((wk) => {
           const ch = chapters.find((c) => c.week === wk);
@@ -353,6 +378,7 @@ export function initQuickCaptureModal({ getAppData, apiPost, toast, onIngested, 
         }),
         `<option value="all">全 12 周考前冲刺总册（全部周次）</option>`,
       ].join("");
+      if (prevVal && (weeks.includes(prevVal) || prevVal === "all")) pdfWeekSelect.value = prevVal;
     }
     if (forcedWeek && (weeks.includes(forcedWeek) || forcedWeek === "all")) {
       pdfWeekSelect.value = forcedWeek;
@@ -517,7 +543,12 @@ export function initQuickCaptureModal({ getAppData, apiPost, toast, onIngested, 
 
   const open = (opts = {}) => {
     lastFocus = document.activeElement;
-    if (!opts.keepText) {
+    if (opts.prefillText !== undefined || opts.prefillTitle !== undefined) {
+      structuredDraft = null;
+      renderPreview(null);
+      if (rawInput) rawInput.value = String(opts.prefillText || "");
+      if (titleInput) titleInput.value = String(opts.prefillTitle || "");
+    } else if (!opts.keepText) {
       structuredDraft = null;
       renderPreview(null);
       if (rawInput) rawInput.value = "";

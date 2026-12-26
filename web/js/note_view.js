@@ -311,6 +311,7 @@ export function renderStudyNote(container, node, allNodes, actions) {
               : ""
           }
           <div class="note-hero-tools">
+            ${actions.isAcpAvailable?.() ? `<button type="button" class="btn-solid" style="padding:7.5px 13px;font-size:12.5px;" id="btn-note-acp-grill">⚡ 本机反重力 3 轮实时拷打</button>` : ""}
             <button type="button" class="pill-action" id="btn-note-grill-prompt">复制反重力 3 轮拷打 Prompt</button>
             <button type="button" class="pill-action" id="btn-note-append-chat">+ 追加聊天笔记到此节</button>
           </div>
@@ -1166,7 +1167,17 @@ export function renderStudyNote(container, node, allNodes, actions) {
     });
   });
 
-  // Antigravity 3-Round Grilling Prompt (Zero Extra API Cost) + Append Chat Note to This Node
+  // Official Local `agy acp` Live 3-Round Grilling + Copy Prompt Fallback + Append Chat Note
+  container.querySelector("#btn-note-acp-grill")?.addEventListener("click", () => {
+    actions.openAcpDrawer?.({
+      fresh: true,
+      nodeId: node.id,
+      title: `${node.week} · ${node.code} ${node.title}`,
+      initialPrompt: buildAntigravityGrillPrompt(node, { acpReadOnly: true }),
+      displayPrompt: `【开启 3 轮大厂实时拷打】${node.week} ${node.code} ${node.title}`,
+      autoSend: true,
+    });
+  });
   container.querySelector("#btn-note-grill-prompt")?.addEventListener("click", () => {
     actions.copyText?.(
       buildAntigravityGrillPrompt(node),
