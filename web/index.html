@@ -7,14 +7,14 @@
   <link rel="stylesheet" href="./css/editorial.css" />
 </head>
 <body>
-  <!-- ==================== FLOATING APPLE/STRIPE TOP NAVIGATION BAR ==================== -->
-  <header class="topnav-wrap" id="topnav-wrap">
+  <!-- ==================== GALLERY-MINIMALIST TOP NAVIGATION BAR (STRIPE PRESS RESTRAINT) ==================== -->
+  <header class="topnav-wrap gallery-nav" id="topnav-wrap">
     <div class="topnav">
       <div class="topnav-left">
-        <button type="button" class="brand-pill" id="btn-brand-home" aria-label="返回全景架构首页">
+        <button type="button" class="brand-pill" id="btn-brand-home" aria-label="返回实体书阁首页">
           <span class="brand-seal">研</span>
           <span class="brand-title-wrap">
-            <strong class="brand-title">IssueLens 研习手账</strong>
+            <strong class="brand-title">IssueLens</strong>
             <span class="brand-sub mono" id="nav-progress-pill">37/142 · 26%</span>
           </span>
         </button>
@@ -22,11 +22,11 @@
 
       <nav class="topnav-tabs" id="topnav-tabs" aria-label="主导航">
         <span class="nav-sliding-pill" id="nav-sliding-pill" aria-hidden="true"></span>
-        <button type="button" class="nav-tab active" data-view="home">全景架构</button>
-        <button type="button" class="nav-tab" data-view="handbook">知识地图 <span class="nav-cnt mono" id="nav-cnt-nodes">142</span></button>
-        <button type="button" class="nav-tab" data-view="mock">模拟面试 <span class="nav-badge-dot" id="nav-weak-dot" data-weak-dot hidden></span></button>
-        <button type="button" class="nav-tab" data-view="labs">原理实验室</button>
-        <button type="button" class="nav-tab" data-view="library">原稿与 PDF <span class="nav-cnt mono" id="nav-cnt-docs">24</span></button>
+        <button type="button" class="nav-tab active" data-view="home">书阁</button>
+        <button type="button" class="nav-tab" data-view="handbook">目录 <span class="nav-cnt mono" id="nav-cnt-nodes">142</span></button>
+        <button type="button" class="nav-tab" data-view="mock">面试官 <span class="nav-badge-dot" id="nav-weak-dot" data-weak-dot hidden></span></button>
+        <button type="button" class="nav-tab" data-view="labs">实验室</button>
+        <button type="button" class="nav-tab" data-view="library">原稿 <span class="nav-cnt mono" id="nav-cnt-docs">24</span></button>
         <button type="button" class="nav-tab" data-view="hot100">Hot 100</button>
       </nav>
 
@@ -45,7 +45,7 @@
         <button type="button" class="nav-icon-btn" id="btn-sync-now" title="重新扫描桌面学习规划与 Downloads 新 PDF" aria-label="同步新笔记">
           <svg class="ui-ico" id="sync-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M21 12a9 9 0 11-2.64-6.36L21 8"/><path d="M21 3v5h-5"/></svg>
         </button>
-        <button type="button" class="nav-icon-btn theme-pill-btn" id="btn-toggle-theme" title="切换星云暗夜 / 暖纸日光" aria-label="切换阅读主题">
+        <button type="button" class="nav-icon-btn theme-pill-btn" id="btn-toggle-theme" title="切换暗夜书阁 / 暖纸日光" aria-label="切换阅读主题">
           <span id="theme-icon"><svg class="ui-ico" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M4.93 4.93l1.41 1.41m11.32 11.32l1.41 1.41M2 12h2m16 0h2M4.93 19.07l1.41-1.41m11.32-11.32l1.41-1.41"/></svg></span>
           <span class="theme-pill-txt" id="theme-label">暖纸</span>
         </button>
@@ -60,11 +60,11 @@
   <div class="mobile-nav-backdrop" id="mobile-nav-backdrop" hidden></div>
   <div class="mobile-nav-sheet" id="mobile-nav-sheet" role="dialog" aria-label="移动端导航" hidden>
     <div class="mobile-nav-grid" id="mobile-nav-links">
-      <button type="button" class="nav-tab" data-view="home">全景架构</button>
-      <button type="button" class="nav-tab" data-view="handbook">知识地图</button>
+      <button type="button" class="nav-tab" data-view="home">实体书阁</button>
+      <button type="button" class="nav-tab" data-view="handbook">知识目录</button>
       <button type="button" class="nav-tab" data-view="mock">模拟面试 <span class="nav-badge-dot" data-weak-dot hidden></span></button>
-      <button type="button" class="nav-tab" data-view="labs">原理实验室</button>
-      <button type="button" class="nav-tab" data-view="library">原稿与 PDF</button>
+      <button type="button" class="nav-tab" data-view="labs">实验室</button>
+      <button type="button" class="nav-tab" data-view="library">原稿 PDF</button>
       <button type="button" class="nav-tab" data-view="hot100">Hot 100</button>
     </div>
     <div class="mobile-nav-actions">

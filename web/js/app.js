@@ -13,11 +13,47 @@ import {
   renderHeatmapAndSrsHtml,
 } from "./trace_sim.js";
 import {
-  renderHeroShowcaseHtml,
-  mountShowcaseFx,
-  cleanupShowcaseFx,
-} from "./showcase_fx.js";
+  renderBookshelfHeroHtml,
+  mountBookshelf3D,
+  cleanupBookshelf3D,
+} from "./bookshelf_3d.js";
+import {
+  renderLiveFlowSimHtml,
+  mountLiveFlowSim,
+  cleanupLiveFlowSim,
+} from "./live_flow_sim.js";
 import { highlightCode } from "./highlighter.js";
+
+let homeRevealObserver = null;
+function cleanupHomeReveal() {
+  homeRevealObserver?.disconnect();
+  homeRevealObserver = null;
+}
+function mountHomeReveals(root) {
+  cleanupHomeReveal();
+  const targets = Array.from(root.querySelectorAll(".reveal-on-scroll"));
+  if (!targets.length) return;
+  const reduced = Boolean(window.matchMedia?.("(prefers-reduced-motion: reduce)")?.matches);
+  if (reduced || typeof IntersectionObserver === "undefined") {
+    targets.forEach((el) => el.classList.add("is-revealed"));
+    return;
+  }
+  homeRevealObserver = new IntersectionObserver(
+    (entries) => {
+      for (const entry of entries) {
+        if (entry.isIntersecting) {
+          entry.target.classList.add("is-revealed");
+          homeRevealObserver?.unobserve(entry.target);
+        }
+      }
+    },
+    { threshold: 0.05, rootMargin: "0px 0px -20px 0px" }
+  );
+  for (const el of targets) {
+    if (el.getBoundingClientRect().top < window.innerHeight * 0.96) el.classList.add("is-revealed");
+    else homeRevealObserver.observe(el);
+  }
+}
 
 let appData = null;
 let state = {
@@ -296,10 +332,13 @@ function renderHome(root) {
   };
 
   root.innerHTML = `
-    ${renderHeroShowcaseHtml({ progress, nodes, pdfCount: pdfDocs.length, totalRealFigs })}
+    ${renderBookshelfHeroHtml({ parts, chapters, nodes, progress, totalRealFigs, pdfCount: pdfDocs.length })}
 
     <div class="container-xl home-below-fold">
-      <!-- THE CENTERPIECE: LIVE INTERACTIVE 7-LAYER FULL-STACK ARCHITECTURE STAGE -->
+      <!-- SCREEN 2: SAMWHO-GRADE LIVE BACKEND TRAFFIC PHYSICS SIMULATOR -->
+      ${renderLiveFlowSimHtml()}
+
+      <!-- THE CENTERPIECE: LIVE INTERACTIVE 7-LAYER FULL-STACK ARCHITECTURE INSPECTOR -->
       ${
         activeLayer
           ? `
@@ -479,55 +518,8 @@ function renderHome(root) {
           : ""
       }
 
-      <!-- 4 Illustrated Book Parts Gallery -->
-      <section class="reveal-on-scroll">
-        <div class="sec-head">
-          <h2 class="sec-title">全书四篇 · 12 周核心与终章书架</h2>
-          <span class="sec-sub">点任意周次直达地铁线路图式学习清单（共 ${chapters.length} 个阶段）</span>
-        </div>
-
-        <div class="parts-gallery stagger-grid">
-          ${parts
-            .map((part) => {
-              const pChaps = chapters.filter((c) => c.partId === part.id);
-              const pNodes = nodes.filter((n) => n.partId === part.id);
-              const pm = pNodes.filter((n) => n.status === "mastered").length;
-              const pct = Math.round((pm / Math.max(1, pNodes.length)) * 100);
-              const pAccent = resolveThemeColor(part.color);
-              return `
-              <article class="book-part-card">
-                <div class="book-cover-stage">
-                  <img class="book-cover-img" src="${escapeHtml(part.cover)}" alt="${escapeHtml(part.shortTitle)}" />
-                </div>
-                <div class="book-part-body">
-                  <div class="bp-meta mono">
-                    <span style="color:${pAccent};font-weight:700;">PART 0${escapeHtml(part.index)}</span>
-                    <span style="color:var(--ink-muted);">${pm} / ${pNodes.length} 真过关 · ${pct}%</span>
-                  </div>
-                  <h3 class="bp-title">${escapeHtml(part.shortTitle)}</h3>
-                  <p class="bp-sub">${escapeHtml(part.subtitle)}</p>
-                  <div class="progress-bar" style="margin:4px 0 6px;">
-                    <div class="pb-mastered" style="width:${pct}%;background:${pAccent};"></div>
-                  </div>
-                  <div class="bp-chapters">
-                    ${pChaps
-                      .map((c) => {
-                        const short = shortPillTitle(c.title);
-                        return `<button type="button" class="bp-chap-pill" data-home-chap="${escapeHtml(c.id)}" title="${escapeHtml(cleanChapterTitle(c.title))}"><span class="mono" style="color:${pAccent};font-weight:700;margin-right:4px;">${escapeHtml(
-                          c.week
-                        )}</span>${escapeHtml(short)}</button>`;
-                      })
-                      .join("")}
-                  </div>
-                </div>
-              </article>`;
-            })
-            .join("")}
-        </div>
-      </section>
-
       <!-- Calm Blindspots + Deadlines Strip -->
-      <section class="home-bottom-grid">
+      <section class="home-bottom-grid reveal-on-scroll">
         <div class="paper-panel">
           <div class="sec-head" style="margin-bottom:10px;">
             <h2 class="sec-title" style="font-size:19px;">错题与薄弱点复测清单</h2>
@@ -621,10 +613,22 @@ function renderHome(root) {
     );
   }
 
-  // Mount V5 Flagship Showcase FX (Constellation Canvas, 3D Perspective Tilt, Live Scenario Switcher, Count-Up, Scroll Reveals)
-  mountShowcaseFx(root, {
+  // Mount V6 Screen 1 (Stripe Press 3D Physical Hardcover Bookshelf) & Screen 2 (Samwho Traffic Physics Engine)
+  mountBookshelf3D(root, {
+    parts,
+    chapters,
+    nodes,
+    onOpenChapter: (chapId) => actions.openChapter(chapId),
     onOpenNote: (noteId) => actions.openNote(noteId),
   });
+  mountLiveFlowSim(root, {
+    onSelectLayer: (layerId) => {
+      const targetBtn = archBtns.find((b) => b.dataset.archId === layerId);
+      if (targetBtn) selectArchBtn(targetBtn, false);
+    },
+    onOpenNote: (noteId) => actions.openNote(noteId),
+  });
+  mountHomeReveals(root);
 
   // Wire 48h SRS Queue & Hot 100 quick actions
   root.querySelectorAll("[data-srs-pass]").forEach((btn) => {
@@ -1396,7 +1400,9 @@ function renderCurrentView(opts = {}) {
   cleanupNoteReader();
   cleanupMockInterview();
   cleanupTraceSim();
-  cleanupShowcaseFx();
+  cleanupBookshelf3D();
+  cleanupLiveFlowSim();
+  cleanupHomeReveal();
   if (!opts.skipHash) syncHashFromState(Boolean(opts.replaceHash));
   renderTopNav();
   const root = document.getElementById("view-root");
