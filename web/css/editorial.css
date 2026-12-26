@@ -700,6 +700,7 @@ button:disabled,
   font-size: 14.5px;
   line-height: 1.72;
   color: var(--ink-secondary);
+  text-wrap: balance;
 }
 
 /* THE 3D PHYSICAL HARDCOVER BOOKSHELF ARENA */
