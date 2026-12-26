@@ -432,84 +432,88 @@ export function mountTraceSimulator(stageEl, layers, onSelectLayerId, onOpenNote
 }
 
 /**
- * Render 4-Axis Engineering Capability Radar SVG computed live from all 142 nodes.
+ * Render Enterprise S-Tier Interview Readiness Matrix (4 horizontal bars + overall offer readiness).
+ * Replaces the skinny early-stage 4-axis needle radar and eliminates vertical dead space!
  */
-export function renderCapabilityRadarHtml(parts, chapters, nodes) {
-  const axes = parts.slice(0, 4).map((p, idx) => {
-    const pNodes = nodes.filter((n) => n.partId === p.id);
-    const mastered = pNodes.filter((n) => n.status === "mastered").length;
-    const partial = pNodes.filter((n) => n.status === "partial").length;
-    const score = Math.round(((mastered + partial * 0.45) / Math.max(1, pNodes.length)) * 100);
-    const firstChap = chapters.find((c) => c.partId === p.id);
-    const shortLabels = ["后端与混合检索", "Redis 异步与 Agent", "评测工程与部署", "简历与 Hot 100"];
-    return {
-      id: p.id,
-      chapId: firstChap?.id || "chap-1",
-      label: shortLabels[idx] || p.shortTitle,
-      mastered,
-      total: pNodes.length,
-      pct: Math.round((mastered / Math.max(1, pNodes.length)) * 100),
-      radarVal: Math.max(12, score), // keep tiny visible floor so shape is legible
-    };
-  });
+export function renderCapabilityRadarHtml(parts, chapters, nodes, hot100 = null) {
+  const sNodes = nodes.filter((n) => n.interviewFreq === "S");
+  const sMastered = sNodes.filter((n) => n.status === "mastered").length;
+  const sPct = Math.round((sMastered / Math.max(1, sNodes.length)) * 100);
 
-  const cx = 148;
-  const cy = 115;
-  const maxR = 72;
-  const angles = [-Math.PI / 2, 0, Math.PI / 2, Math.PI];
+  const partStat = (partIds, label, kicker, fallbackChap, accent) => {
+    const idSet = new Set(partIds);
+    const allIn = nodes.filter((n) => idSet.has(n.partId));
+    const sIn = allIn.filter((n) => n.interviewFreq === "S");
+    const target = sIn.length ? sIn : allIn;
+    const done = target.filter((n) => n.status === "mastered").length;
+    const partial = target.filter((n) => n.status === "partial").length;
+    const pct = Math.round((done / Math.max(1, target.length)) * 100);
+    const partialPct = Math.round((partial / Math.max(1, target.length)) * 100);
+    const firstUnmastered = target.find((n) => n.status !== "mastered") || allIn[0];
+    const chapId = firstUnmastered?.chapterId || chapters.find((c) => idSet.has(c.partId))?.id || fallbackChap;
+    return { kicker, label, done, total: target.length, pct, partialPct, chapId, accent, isHot100: false };
+  };
 
-  const pt = (r, a) => `${(cx + r * Math.cos(a)).toFixed(1)},${(cy + r * Math.sin(a)).toFixed(1)}`;
-  const ringPolys = [0.25, 0.5, 0.75, 1].map(
-    (k) => `<polygon points="${angles.map((a) => pt(maxR * k, a)).join(" ")}" fill="none" stroke="var(--border-strong)" stroke-width="${k === 1 ? 1.2 : 0.8}" stroke-dasharray="${k === 1 ? "none" : "3 3"}" />`
-  );
-  const dataPoints = axes.map((ax, i) => pt((maxR * ax.radarVal) / 100, angles[i])).join(" ");
-  const dots = axes.map((ax, i) => {
-    const x = cx + ((maxR * ax.radarVal) / 100) * Math.cos(angles[i]);
-    const y = cy + ((maxR * ax.radarVal) / 100) * Math.sin(angles[i]);
-    return `<circle cx="${x.toFixed(1)}" cy="${y.toFixed(1)}" r="4.2" fill="var(--cobalt)" stroke="var(--surface)" stroke-width="2" />`;
-  });
+  const hWeeks = hot100?.weeks || [];
+  const hMap = hot100?.statusMap || {};
+  let hTotal = 0, hBlind = 0, hRev = 0;
+  hWeeks.forEach((w) => (w.problems || []).forEach((p) => {
+    hTotal += 1;
+    if (hMap[p.id] === "blind_ac") hBlind += 1;
+    else if (hMap[p.id] === "reviewed") hRev += 1;
+  }));
+  const hPct = Math.round((hBlind / Math.max(1, hTotal)) * 100);
+  const hRevPct = Math.round((hRev / Math.max(1, hTotal)) * 100);
 
-  const nextTarget = axes.find((ax) => ax.pct < 100) || axes[0];
+  const rows = [
+    partStat(["part-1"], "后端底座、SQL 索引与混合检索", "S-TIER · W01–W03", "chap-3", "var(--sage)"),
+    partStat(["part-2"], "并发缓存、异步队列与受控 Agent", "S-TIER · W04–W06", "chap-4", "var(--cobalt)"),
+    partStat(["part-3", "part-4"], "量化评测、网络部署与面试收口", "S-TIER · W07–W12", "chap-7", "var(--violet)"),
+    {
+      kicker: "ALGORITHM · HOT 100",
+      label: "LeetCode Hot 100 脱稿盲敲过关率",
+      done: hBlind,
+      total: Math.max(1, hTotal),
+      pct: hPct,
+      partialPct: hRevPct,
+      chapId: null,
+      accent: "var(--amber)",
+      isHot100: true,
+    },
+  ];
+
   const totalMastered = nodes.filter((n) => n.status === "mastered").length;
-  const totalPartial = nodes.filter((n) => n.status === "partial").length;
   const totalPct = Math.round((totalMastered / Math.max(1, nodes.length)) * 100);
+  const nextRow = rows.find((r) => !r.isHot100 && r.pct < 100) || rows[0];
 
   return `
-    <div class="radar-panel-stacked">
-      <div class="radar-svg-wrap">
-        <svg class="radar-svg" viewBox="0 0 296 230" role="img" aria-label="四大后端与 Agent 工程能力雷达图">
-          <defs>
-            <linearGradient id="radarFillGrad" x1="0%" y1="0%" x2="100%" y2="100%">
-              <stop offset="0%" stop-color="var(--sage)" stop-opacity="0.34" />
-              <stop offset="100%" stop-color="var(--cobalt)" stop-opacity="0.28" />
-            </linearGradient>
-          </defs>
-          ${ringPolys.join("")}
-          <line x1="${cx}" y1="${cy - maxR}" x2="${cx}" y2="${cy + maxR}" stroke="var(--border)" stroke-width="1" />
-          <line x1="${cx - maxR}" y1="${cy}" x2="${cx + maxR}" y2="${cy}" stroke="var(--border)" stroke-width="1" />
-          <polygon points="${dataPoints}" fill="url(#radarFillGrad)" stroke="var(--cobalt)" stroke-width="2.2" stroke-linejoin="round" />
-          ${dots.join("")}
-          <text x="${cx}" y="22" text-anchor="middle" font-size="12" font-weight="700" fill="var(--ink)">${escapeHtml(axes[0]?.label || "")} (${axes[0]?.pct || 0}%)</text>
-          <text x="226" y="${cy + 4}" text-anchor="start" font-size="11.5" font-weight="700" fill="var(--ink)">异步/Agent</text>
-          <text x="226" y="${cy + 19}" text-anchor="start" font-size="11" fill="var(--cobalt)">${axes[1]?.pct || 0}%</text>
-          <text x="${cx}" y="216" text-anchor="middle" font-size="12" font-weight="700" fill="var(--ink)">${escapeHtml(axes[2]?.label || "")} (${axes[2]?.pct || 0}%)</text>
-          <text x="70" y="${cy + 4}" text-anchor="end" font-size="11.5" font-weight="700" fill="var(--ink)">简历/算法</text>
-          <text x="70" y="${cy + 19}" text-anchor="end" font-size="11" fill="var(--cobalt)">${axes[3]?.pct || 0}%</text>
-        </svg>
+    <div class="readiness-matrix">
+      <div class="rm-summary-strip">
+        <div>
+          <span class="mono" style="font-size:10.5px;font-weight:700;color:var(--sage);">2026 实习 S 级真考频就绪度</span>
+          <div class="rm-summary-sub">真过关 ${totalMastered}/${nodes.length} 篇（总进度 ${totalPct}%）· S 级必考已拿下 <strong>${sMastered}/${sNodes.length}</strong></div>
+        </div>
+        <div class="rm-big-pct mono" style="color:${sPct >= 70 ? "var(--sage)" : "var(--cobalt)"};">${sPct}%</div>
       </div>
 
-      <div class="radar-legend-grid">
-        ${axes
+      <div class="rm-list">
+        ${rows
           .map(
-            (ax, i) => `
-          <button type="button" class="radar-legend-row" data-home-chap="${escapeHtml(ax.chapId)}">
-            <div>
-              <span class="mono" style="font-size:10.5px;color:var(--ink-muted);">PART 0${i + 1}</span>
-              <strong style="display:block;font-size:12.5px;color:var(--ink);">${escapeHtml(ax.label)}</strong>
+            (r) => `
+          <button type="button" class="rm-row" ${r.isHot100 ? 'data-go-hot100="1"' : `data-home-chap="${escapeHtml(r.chapId)}"`}>
+            <div class="rm-row-top">
+              <div>
+                <span class="mono rm-kicker">${escapeHtml(r.kicker)}</span>
+                <strong class="rm-label">${escapeHtml(r.label)}</strong>
+              </div>
+              <div class="rm-num mono">
+                <strong style="color:${r.pct >= 60 ? "var(--sage)" : r.accent};">${r.pct}%</strong>
+                <span>${r.done}/${r.total}</span>
+              </div>
             </div>
-            <div style="text-align:right;flex-shrink:0;">
-              <span class="mono" style="font-size:13px;font-weight:700;color:${ax.pct >= 60 ? "var(--sage)" : "var(--cobalt)"};">${ax.pct}%</span>
-              <small class="mono" style="display:block;font-size:10.5px;color:var(--ink-muted);">${ax.mastered}/${ax.total}</small>
+            <div class="rm-track" aria-hidden="true">
+              <div class="rm-fill" style="width:${r.pct}%;background:${r.accent};"></div>
+              ${r.partialPct > 0 ? `<div class="rm-fill-partial" style="width:${Math.min(100 - r.pct, r.partialPct)}%;"></div>` : ""}
             </div>
           </button>`
           )
@@ -517,17 +521,9 @@ export function renderCapabilityRadarHtml(parts, chapters, nodes) {
       </div>
 
       <div class="radar-focus-strip">
-        <div class="rfs-top">
-          <span class="mono" style="font-size:10.5px;font-weight:700;color:var(--sage);">OVERALL MASTERY · ${totalPct}%</span>
-          <span class="mono" style="font-size:10.5px;color:var(--ink-muted);">真过关 ${totalMastered} · 初过 ${totalPartial} · 总计 ${nodes.length}</span>
-        </div>
-        <div class="progress-bar" style="height:6px;margin:7px 0 10px;">
-          <div class="pb-mastered" style="width:${totalPct}%;"></div>
-          <div class="pb-partial" style="width:${Math.round((totalPartial / Math.max(1, nodes.length)) * 100)}%;"></div>
-        </div>
         <div class="rfs-bottom">
-          <span style="font-size:12px;color:var(--ink-secondary);">下一主攻阶段：<strong>${escapeHtml(nextTarget?.label || "")}</strong>（待攻克 ${Math.max(0, (nextTarget?.total || 0) - (nextTarget?.mastered || 0))} 节）</span>
-          <button type="button" class="pill-action" data-home-chap="${escapeHtml(nextTarget?.chapId || "chap-3")}">直达推进 →</button>
+          <span style="font-size:12.5px;color:var(--ink-secondary);">下一冲刺主攻：<strong>${escapeHtml(nextRow.label)}</strong>（剩余 ${Math.max(0, nextRow.total - nextRow.done)} 篇 S 级）</span>
+          <button type="button" class="pill-action" data-home-chap="${escapeHtml(nextRow.chapId)}">直达攻克 →</button>
         </div>
       </div>
     </div>

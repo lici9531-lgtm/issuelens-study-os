@@ -324,45 +324,80 @@ function renderHome(root) {
   const totalRealFigs = new Set(
     nodes.flatMap((n) => (n.rich?.realImages || []).filter(isValidRealImage).map((img) => img.path))
   ).size;
-  const pdfFigCount = pdfDocs.reduce((sum, d) => sum + (Number(d.imgCount) || 0), 0);
-  const weakCount = (weakNodeIds || []).length;
-
-  const pdfThumbs = {
-    "pdf-w02-w03": "./assets/pdf_figs/btree-backtable.png",
-    "pdf-bm25-pgvector": "./assets/pdf_figs/bm25-vs-tsrank.png",
-    "pdf-db-inverted": "./assets/pdf_figs/inverted-index-merge.png",
-  };
-  const pdfSummaries = {
-    "pdf-w02-w03": "B+Tree 底层与回表、SQL 7 步执行顺序、FTS+pg_trgm 协同与混合检索全景（含 4 张高清图）",
-    "pdf-bm25-pgvector": "BM25 三大维度 vs ts_rank、2D 向量手算翻车、换模型 4 步升级与 HNSW 拐点（含 4 张高清图）",
-    "pdf-db-inverted": "三层矮胖 B+Tree、倒排索引双指针归并求交集、FTS vs pg_trgm 与 BM25 精讲（含 4 张高清图）",
-  };
 
   root.innerHTML = `
+    <!-- ACT 1: STRIPE PRESS 3D PHYSICAL HARDCOVER BOOKSHELF -->
     ${renderBookshelfHeroHtml({ parts, chapters, nodes, progress, totalRealFigs, pdfCount: pdfDocs.length })}
 
     <div class="container-xl home-below-fold">
-      <!-- DAILY 15-MIN FOCUS: HIGHEST-ROI ANTI-SELF-DECEPTION STUDY PATH -->
+      <!-- ACT 2: UNIFIED TODAY'S COMMAND DECK (Daily 15-Min Focus + Deadlines & Blindspots, ZERO Duplication!) -->
       ${renderDailyFocusHtml(appData)}
 
-      <!-- SCREEN 2: SAMWHO-GRADE LIVE BACKEND TRAFFIC PHYSICS SIMULATOR -->
+      <section class="home-bottom-grid reveal-on-scroll" aria-label="错题复测清单与三道硬死线">
+        <div class="paper-panel">
+          <div class="sec-head" style="margin-bottom:10px;">
+            <h2 class="sec-title" style="font-size:18.5px;">错题与薄弱点复测清单</h2>
+            <span class="sec-sub mono">拒绝假会 · 逐项清零</span>
+          </div>
+          ${progress.blindspots
+            .map((bs) => {
+              const done = resolvedSet.has(bs.id);
+              return `
+              <div class="blindspot-row ${done ? "done" : ""}">
+                <div>
+                  <span class="mono" style="font-size:10.5px;font-weight:700;color:${bs.severity === "high" ? "var(--rose)" : "var(--amber)"};">${escapeHtml(
+                bs.tag
+              )}</span>
+                  <div class="bs-title">${escapeHtml(bs.title)}</div>
+                  <div class="bs-desc">${escapeHtml(bs.detail)}</div>
+                </div>
+                <div class="bs-btn-col">
+                  <button type="button" class="pill-action" data-open-note="${escapeHtml(bs.relatedNodeId)}">精读笔记 →</button>
+                  <button type="button" class="pill-action ${done ? "ok" : ""}" data-bs-toggle="${escapeHtml(bs.id)}">${done ? "✓ 已吃透" : "标记吃透"}</button>
+                </div>
+              </div>`;
+            })
+            .join("")}
+        </div>
+
+        <div class="paper-panel">
+          <div class="sec-head" style="margin-bottom:10px;gap:6px;">
+            <h2 class="sec-title" style="font-size:18.5px;white-space:nowrap;">三道硬死线</h2>
+            <span class="sec-sub mono" style="white-space:nowrap;">防烂尾里程碑</span>
+          </div>
+          ${progress.deadlines
+            .map(
+              (dl) => `
+            <div class="deadline-row">
+              <div style="display:flex;justify-content:space-between;align-items:baseline;gap:8px;margin-bottom:4px;">
+                <strong style="font-size:14px;">${escapeHtml(dl.name)}</strong>
+                <span class="mono" style="font-size:12px;font-weight:700;color:var(--amber);">剩 ${daysUntil(dl.date)} 天</span>
+              </div>
+              <div style="font-size:12.5px;color:var(--ink-secondary);">${escapeHtml(dl.target)}</div>
+              <div class="mono" style="font-size:11px;color:var(--ink-muted);margin-top:3px;">目标日：${escapeHtml(dl.date)}</div>
+            </div>`
+            )
+            .join("")}
+        </div>
+      </section>
+
+      <!-- ACT 3: SAMWHO LIVE BACKEND TRAFFIC PHYSICS SIMULATOR + INTEGRATED 7-LAYER INSPECTOR DRAWER -->
       ${renderLiveFlowSimHtml()}
 
-      <!-- THE CENTERPIECE: LIVE INTERACTIVE 7-LAYER FULL-STACK ARCHITECTURE INSPECTOR -->
       ${
         activeLayer
           ? `
-        <section class="arch-stage glow-card reveal-on-scroll" id="arch-stage-root" aria-label="IssueLens 7 大工程层级掌握度解剖面板">
+        <section class="arch-stage is-compact glow-card reveal-on-scroll" id="arch-stage-root" aria-label="IssueLens 7 大工程层级掌握度解剖面板">
           <div class="arch-stage-top">
             <div class="arch-stage-title">
               <span class="live-pulse"></span>
-              <span>7 大工程层级掌握度解剖面板</span>
-              <span class="arch-stage-hint mono" style="font-size:11.5px;color:var(--ink-muted);font-weight:500;">· 与上方活体仿真节点实时联动，点任意层级下钻核心笔记</span>
+              <span>联动架构解剖 · ${escapeHtml(activeLayer.name)}</span>
+              <span class="arch-stage-hint mono" style="font-size:11.5px;color:var(--ink-muted);font-weight:500;">· 点击上方活体仿真任意站台即实时切换下钻</span>
             </div>
-            <span class="mono" style="font-size:11.5px;color:var(--cobalt);font-weight:600;">5,856 真数据 · 7 大工程层级</span>
+            <button type="button" class="pill-action mono" id="btn-toggle-arch-bar" aria-controls="arch-pipeline-wrap" aria-expanded="false">展开 7 层切换栏 ▾</button>
           </div>
 
-          <div class="arch-pipeline-wrap">
+          <div class="arch-pipeline-wrap" id="arch-pipeline-wrap">
             <svg class="arch-flow-svg" viewBox="0 0 1200 24" preserveAspectRatio="none" aria-hidden="true">
               <line class="arch-flow-line" x1="0" y1="12" x2="1200" y2="12"></line>
               <line class="arch-flow-packets" x1="0" y1="12" x2="1200" y2="12"></line>
@@ -396,87 +431,23 @@ function renderHome(root) {
           : ""
       }
 
-      <!-- ASYMMETRIC MAGAZINE BENTO (2:1): Curated Spotlight + 3-Min Mock Interviewer -->
-      <section class="bento-2-1 stagger-grid reveal-on-scroll">
-        <div class="bento-card glow-card">
-          <div style="display:flex;justify-content:space-between;align-items:baseline;flex-wrap:wrap;gap:8px;">
-            <div>
-              <span class="eyebrow mono" style="margin-bottom:4px;">CURATED DEEP-DIVE · 今日主推</span>
-              <h2 class="sec-title" style="font-size:21px;">此刻最值得翻开的 3 篇厚实精讲</h2>
-            </div>
-            <span class="mono" style="font-size:11.5px;color:var(--ink-muted);">均配 4 步动画 + 红绿 Diff + 3 层追问</span>
-          </div>
-
-          <div class="spotlight-list">
-            <button type="button" class="spotlight-item" data-open-note="kp-3.4.1">
-              <span class="fc-tag cobalt mono">明日新课 · 3.4.1</span>
-              <strong style="font-size:15px;line-height:1.4;">PostgreSQL MVCC 多版本快照</strong>
-              <span style="font-size:12.5px;color:var(--ink-secondary);line-height:1.6;flex:1;">xmin/xmax 四步演进 + 并发覆盖红绿 Diff + 双事务沙箱。</span>
-              <span class="mono" style="font-size:11.5px;color:var(--cobalt);font-weight:700;">开始精读 →</span>
-            </button>
-
-            <button type="button" class="spotlight-item" data-open-note="kp-3.3.2">
-              <span class="fc-tag amber mono">Bad Case #1 · 3.3.2</span>
-              <strong style="font-size:15px;line-height:1.4;">RRF 混合融合与 2.14.4 逆转</strong>
-              <span style="font-size:12.5px;color:var(--ink-secondary);line-height:1.6;flex:1;">0.0431 → 0.0595 四位小数精确手算 + 实时权重调参台。</span>
-              <span class="mono" style="font-size:11.5px;color:var(--cobalt);font-weight:700;">开始精读 →</span>
-            </button>
-
-            <button type="button" class="spotlight-item" data-open-note="kp-2.4.3">
-              <span class="fc-tag sage mono">明日手撕 · LC 146</span>
-              <strong style="font-size:15px;line-height:1.4;">双向链表 + 哈希表手撕 LRU</strong>
-              <span style="font-size:12.5px;color:var(--ink-secondary);line-height:1.6;flex:1;">单存 val 翻车对比 + 实时 dict 淘汰透视 + 分段锁三面追问。</span>
-              <span class="mono" style="font-size:11.5px;color:var(--cobalt);font-weight:700;">开始精读 →</span>
-            </button>
-          </div>
-        </div>
-
-        <div class="bento-card bento-mock-card glow-card">
-          <span class="eyebrow mono" style="color:var(--violet);margin-bottom:6px;">3-MINUTE MOCK INTERVIEWER</span>
-          <h2 class="sec-title" style="font-size:21px;margin-bottom:10px;">3 分钟模拟面试官抽考</h2>
-          <p style="margin:0 0 16px;font-size:13.5px;line-height:1.72;color:var(--ink-secondary);flex:1;">
-            从你已学章节随机抽取 <strong>3 道连环追问 + 1 道无剧透代码找茬</strong>，180 秒倒计时自评；答卡壳或答不出的考点自动写入你的薄弱复测雷达。
-          </p>
-          <div style="display:flex;align-items:center;justify-content:space-between;padding:12px 14px;border-radius:12px;background:var(--surface);border:1px solid var(--border);margin-bottom:${weakCount > 0 ? "10px" : "14px"};">
-            <span style="font-size:12.5px;color:var(--ink-secondary);">当前待复测薄弱节点</span>
-            <strong class="mono" style="font-size:16px;color:${weakCount > 0 ? "var(--rose)" : "var(--sage)"};">${weakCount} 项</strong>
-          </div>
-          ${
-            weakCount > 0
-              ? `<div class="bento-weak-chips">
-                   ${(weakNodeIds || [])
-                     .slice(0, 3)
-                     .map((wid) => nodeMap.get(wid))
-                     .filter(Boolean)
-                     .map(
-                       (wn) =>
-                         `<button type="button" class="bento-weak-chip mono" data-open-note="${escapeHtml(wn.id)}" title="${escapeHtml(wn.title)}">● ${escapeHtml(wn.code)} ${escapeHtml(wn.title.slice(0, 14))}${wn.title.length > 14 ? "…" : ""}</button>`
-                     )
-                     .join("")}
-                 </div>`
-              : ""
-          }
-          <button type="button" class="btn-solid" style="width:100%;" id="bento-start-mock">${weakCount > 0 ? "立即复测薄弱项 / 3 分钟抽考 →" : "立即开始 3 分钟抽考 →"}</button>
-        </div>
-      </section>
-
-      <!-- ENGINEERING TELEMETRY BENTO: 4-Axis Capability Radar + 12-Week Activity Heatmap & 48h SRS Queue -->
+      <!-- ACT 4: ENTERPRISE INTERVIEW READINESS MATRIX + 12-WEEK HEATMAP & 48H SRS QUEUE -->
       <section class="telemetry-bento stagger-grid reveal-on-scroll">
         <div class="bento-card glow-card">
           <div class="sec-head" style="margin-bottom:12px;">
             <div>
-              <span class="eyebrow mono" style="margin-bottom:4px;">CAPABILITY RADAR · 实时同步 ${nodes.length} 篇</span>
-              <h2 class="sec-title" style="font-size:19.5px;">四大后端与 Agent 能力雷达</h2>
+              <span class="eyebrow mono" style="margin-bottom:4px;">INTERVIEW READINESS · 实时同步 ${nodes.length} 篇</span>
+              <h2 class="sec-title" style="font-size:19.5px;">大厂面试就绪度矩阵</h2>
             </div>
-            <span class="sec-sub mono">点维度直达对应章节</span>
+            <button type="button" class="pill-action mono" data-df-view="library">原稿与 PDF (${pdfDocs.length}) →</button>
           </div>
-          ${renderCapabilityRadarHtml(parts, chapters, nodes)}
+          ${renderCapabilityRadarHtml(parts, chapters, nodes, hot100)}
         </div>
 
         <div class="bento-card glow-card">
           <div class="sec-head" style="margin-bottom:12px;">
             <div>
-              <span class="eyebrow mono" style="margin-bottom:4px;">LEARNING PULSE & 48H SRS</span>
+              <span class="eyebrow mono" style="margin-bottom:4px;">LEARNING PULSE &amp; 48H SRS</span>
               <h2 class="sec-title" style="font-size:19.5px;">学习活跃热力图与 48h 盲测队列</h2>
             </div>
             <span class="sec-sub mono">反遗忘 · 真过关</span>
@@ -484,99 +455,17 @@ function renderHome(root) {
           ${renderHeatmapAndSrsHtml(studyActivity, srsReviews, nodes, hot100)}
         </div>
       </section>
-
-      <!-- Downloads Gemini Textbook PDF Showcase -->
-      ${
-        pdfDocs.length > 0
-          ? `
-        <section class="reveal-on-scroll">
-          <div class="sec-head">
-            <h2 class="sec-title">已融合的 Gemini 教材级 PDF（Downloads）</h2>
-            <span class="sec-sub">${pdfFigCount} 张高清信息图已挂载进对应知识点，亦可一键整本通读或打开原版 PDF</span>
-          </div>
-          <div class="pdf-shelf-grid stagger-grid">
-            ${pdfDocs
-              .map((pdf) => {
-                const thumb = pdfThumbs[pdf.id];
-                const cleanTitle = pdf.title.replace(/（\d+\s*页[^）]*）/g, "").trim();
-                return `
-              <article class="pdf-book-card">
-                <div class="pdf-thumb-stage">
-                  ${
-                    thumb
-                      ? `<img src="${escapeHtml(thumb)}" alt="${escapeHtml(cleanTitle)}" />`
-                      : `<div class="pdf-thumb-placeholder mono"><span style="font-size:26px;">PDF</span><span>Downloads 自动发现文档</span></div>`
-                  }
-                </div>
-                <div class="pdf-book-body">
-                  <span class="pdf-page-pill mono">${escapeHtml(pdf.badge)}</span>
-                  <h3 class="pdf-book-title">${escapeHtml(cleanTitle)}</h3>
-                  <p class="pdf-book-meta">${escapeHtml(pdfSummaries[pdf.id] || `自动发现于 Downloads（${pdf.sizeKb} KB），支持整本精读与原版 PDF 打开`)}</p>
-                  <div class="pdf-book-actions">
-                    <button type="button" class="pdf-link-btn primary" data-open-doc="${escapeHtml(pdf.path)}">精读正文与图集 →</button>
-                    <a class="pdf-link-btn mono" href="/api/download_pdf?id=${encodeURIComponent(pdf.id)}" target="_blank" rel="noopener noreferrer">原版 PDF ↗</a>
-                  </div>
-                </div>
-              </article>`;
-              })
-              .join("")}
-          </div>
-        </section>`
-          : ""
-      }
-
-      <!-- Calm Blindspots + Deadlines Strip -->
-      <section class="home-bottom-grid reveal-on-scroll">
-        <div class="paper-panel">
-          <div class="sec-head" style="margin-bottom:10px;">
-            <h2 class="sec-title" style="font-size:19px;">错题与薄弱点复测清单</h2>
-            <span class="sec-sub mono">拒绝假会 · 逐项清零</span>
-          </div>
-          ${progress.blindspots
-            .map((bs) => {
-              const done = resolvedSet.has(bs.id);
-              return `
-              <div class="blindspot-row ${done ? "done" : ""}">
-                <div>
-                  <span class="mono" style="font-size:10.5px;font-weight:700;color:${bs.severity === "high" ? "var(--rose)" : "var(--amber)"};">${escapeHtml(
-                bs.tag
-              )}</span>
-                  <div class="bs-title">${escapeHtml(bs.title)}</div>
-                  <div class="bs-desc">${escapeHtml(bs.detail)}</div>
-                </div>
-                <div class="bs-btn-col">
-                  <button type="button" class="pill-action" data-open-note="${escapeHtml(bs.relatedNodeId)}">精读笔记 →</button>
-                  <button type="button" class="pill-action ${done ? "ok" : ""}" data-bs-toggle="${escapeHtml(bs.id)}">${done ? "✓ 已吃透" : "标记吃透"}</button>
-                </div>
-              </div>`;
-            })
-            .join("")}
-        </div>
-
-        <div class="paper-panel">
-          <div class="sec-head" style="margin-bottom:10px;gap:6px;">
-            <h2 class="sec-title" style="font-size:19px;white-space:nowrap;">三道硬死线</h2>
-            <span class="sec-sub mono" style="white-space:nowrap;">防烂尾里程碑</span>
-          </div>
-          ${progress.deadlines
-            .map(
-              (dl) => `
-            <div class="deadline-row">
-              <div style="display:flex;justify-content:space-between;align-items:baseline;gap:8px;margin-bottom:4px;">
-                <strong style="font-size:14px;">${escapeHtml(dl.name)}</strong>
-                <span class="mono" style="font-size:12px;font-weight:700;color:var(--amber);">剩 ${daysUntil(dl.date)} 天</span>
-              </div>
-              <div style="font-size:12.5px;color:var(--ink-secondary);">${escapeHtml(dl.target)}</div>
-              <div class="mono" style="font-size:11px;color:var(--ink-muted);margin-top:3px;">目标日：${escapeHtml(dl.date)}</div>
-            </div>`
-            )
-            .join("")}
-        </div>
-      </section>
     </div>
   `;
 
-  // Wire Architecture Stage interactive switching (in-place smooth update + WAI-ARIA arrow keys)
+  // Wire Architecture Stage interactive switching (collapsible drawer + live sync with Samwho simulator)
+  const archStageEl = root.querySelector("#arch-stage-root");
+  const toggleArchBtn = root.querySelector("#btn-toggle-arch-bar");
+  toggleArchBtn?.addEventListener("click", () => {
+    const compact = archStageEl?.classList.toggle("is-compact");
+    toggleArchBtn.textContent = compact ? "展开 7 层切换栏 ▾" : "收起 7 层切换栏 ▴";
+    toggleArchBtn.setAttribute("aria-expanded", compact ? "false" : "true");
+  });
   const archBtns = Array.from(root.querySelectorAll("[data-arch-id]"));
   const inspector = root.querySelector("#arch-inspector");
   const bindInspectorNotes = () => {
@@ -591,6 +480,8 @@ function renderHome(root) {
     const nextLayer = layers.find((l) => l.id === nextId);
     if (!nextLayer || !inspector) return;
     state.activeArchId = nextId;
+    const titleSpan = archStageEl?.querySelector(".arch-stage-title span:nth-child(2)");
+    if (titleSpan) titleSpan.textContent = `联动架构解剖 · ${nextLayer.name}`;
     archBtns.forEach((b) => {
       const act = b.dataset.archId === nextId;
       b.classList.toggle("active", act);
@@ -641,8 +532,6 @@ function renderHome(root) {
   root.querySelectorAll("[data-go-hot100]").forEach((btn) => {
     btn.addEventListener("click", () => actions.switchView("hot100"));
   });
-
-  root.querySelector("#bento-start-mock")?.addEventListener("click", () => actions.switchView("mock"));
 
   root.querySelectorAll("[data-open-doc]").forEach((el) => {
     el.addEventListener("click", () => {
@@ -811,14 +700,20 @@ function renderHandbook(root) {
                 全章每篇标配 <strong>痛点故事 + 分步交互动画 + 红绿代码对照 + 3 层连环追问树</strong>；下方卡片高亮该节点额外配备的原图、沙箱与找茬演练。
               </p>
               <div style="display:flex;gap:9px;flex-wrap:wrap;">
-                ${allChapNodes[0] ? `<button type="button" class="btn-solid" style="padding:9px 15px;font-size:13px;" id="chap-start-first">从第一篇开始精读 →</button>` : ""}
+                ${(() => {
+                  const nextTarget = allChapNodes.find((n) => n.status !== "mastered") || allChapNodes[0];
+                  return nextTarget
+                    ? `<button type="button" class="btn-solid" style="padding:9px 15px;font-size:13px;" id="chap-start-first" data-next-note="${escapeHtml(nextTarget.id)}">${nextTarget.status === "mastered" ? "复习本章首节" : `继续攻克：${escapeHtml(nextTarget.code)}`} →</button>`
+                    : "";
+                })()}
                 <button type="button" class="btn-outline" style="padding:8.5px 14px;font-size:13px;" id="chap-import-new">导入 PDF / MD</button>
                 <button type="button" class="btn-outline" style="padding:8.5px 14px;font-size:13px;" id="chap-add-new">新建卡片</button>
               </div>
             </div>
           </div>
           <div class="chapter-cover-wrap">
-            <img class="chapter-cover-img" src="${escapeHtml(part.cover)}" alt="${escapeHtml(cleanChapterTitle(chap.title))}" />
+            <img class="chapter-cover-img chap-cover-paper" src="${escapeHtml(part.cover)}" alt="${escapeHtml(cleanChapterTitle(chap.title))}" />
+            <img class="chapter-cover-img chap-cover-foil" src="${escapeHtml(({ "part-1": "./assets/cover-vol1-foil.jpg", "part-2": "./assets/cover-vol2-foil.jpg", "part-3": "./assets/cover-vol3-foil.jpg", "part-4": "./assets/cover-vol4-foil.jpg" }[part.id]) || "./assets/cover-vol1-foil.jpg")}" alt="${escapeHtml(cleanChapterTitle(chap.title))}" />
           </div>
         </div>
 
@@ -865,7 +760,10 @@ function renderHandbook(root) {
   const host = root.querySelector("#metro-nodes-host");
   if (host) bindLessonCards(host);
 
-  root.querySelector("#chap-start-first")?.addEventListener("click", () => actions.openNote(allChapNodes[0].id));
+  root.querySelector("#chap-start-first")?.addEventListener("click", (e) => {
+    const nid = e.currentTarget.dataset.nextNote || allChapNodes[0]?.id;
+    if (nid) actions.openNote(nid);
+  });
   root.querySelector("#chap-import-new")?.addEventListener("click", () => actions.openImportModal({ chapterId: chap.id }));
   root.querySelector("#chap-add-new")?.addEventListener("click", () => actions.openCreateModal(chap.id));
 
@@ -884,7 +782,7 @@ function renderHandbook(root) {
 
 /* ==================== VIEW 3: 3-MINUTE MOCK INTERVIEWER STUDIO (V3 M4) ==================== */
 function renderMockView(root) {
-  renderMockInterviewStudio(root, appData, actions, { focusNodeId: state.mockFocusNodeId });
+  renderMockInterviewStudio(root, appData, actions, { focusNodeId: state.mockFocusNodeId, mode: state.mockMode || "deep_drill" });
 }
 
 /* ==================== VIEW 4: DESKTOP ORIGINAL MARKDOWN & PDF LIBRARY ==================== */
@@ -1040,7 +938,10 @@ async function loadLibraryDoc(root) {
   const activeMeta = notes.find((d) => d.path === state.activeDocPath);
   const kindParam = activeMeta?.kind ? `&kind=${encodeURIComponent(activeMeta.kind)}` : "";
   const prose = root.querySelector("#lib-prose");
-  if (prose) prose.innerHTML = `<div style="color:var(--ink-muted);padding:12px 0;">正在加载文档...</div>`;
+  if (prose) {
+    prose.classList.remove("raw-bright");
+    prose.innerHTML = `<div style="color:var(--ink-muted);padding:12px 0;">正在加载文档...</div>`;
+  }
 
   let res, doc = {};
   try {
@@ -1073,7 +974,11 @@ async function loadLibraryDoc(root) {
       ${
         figs.length > 0
           ? `
-        <h2>高清原理图集（${figs.length} 张 · 点击全屏放大）</h2>
+        <div class="lib-fig-head">
+          <h2>高清原理图集（${figs.length} 张 · 点击全屏放大）</h2>
+          <button type="button" class="pill-action mono" id="btn-lib-img-mode">暗夜护眼柔光：开（点击切原图高亮）</button>
+        </div>
+        <div class="lib-fig-shell" id="lib-fig-shell">
         <div class="pdf-fig-grid">
           ${figs
             .map((fig) => {
@@ -1086,6 +991,7 @@ async function loadLibraryDoc(root) {
               </figure>`;
             })
             .join("")}
+        </div>
         </div>`
           : ""
       }
@@ -1105,14 +1011,24 @@ async function loadLibraryDoc(root) {
       }
     `;
   } else {
+    const renderedMd = renderMdLite(doc.markdown || "");
+    const hasMdImg = renderedMd.includes("<img ");
     prose.innerHTML = `
-      <div class="mono" style="font-size:11.5px;color:var(--ink-muted);margin-bottom:16px;">
-        原稿路径：${escapeHtml(doc.path)} · 更新于 ${escapeHtml(doc.mtime)}
+      <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:10px;margin-bottom:16px;">
+        <div class="mono" style="font-size:11.5px;color:var(--ink-muted);">
+          原稿路径：${escapeHtml(doc.path)} · 更新于 ${escapeHtml(doc.mtime)}
+        </div>
+        ${hasMdImg ? `<button type="button" class="pill-action mono" id="btn-lib-img-mode">暗夜护眼柔光：开（点击切原图高亮）</button>` : ""}
       </div>
-      ${renderMdLite(doc.markdown || "")}
+      ${renderedMd}
     `;
   }
 
+  prose.querySelector("#btn-lib-img-mode")?.addEventListener("click", (e) => {
+    const isRaw = prose.classList.toggle("raw-bright");
+    prose.querySelector("#lib-fig-shell")?.classList.toggle("raw-bright", isRaw);
+    e.currentTarget.textContent = isRaw ? "当前原图高亮（点击切暗夜护眼柔光）" : "暗夜护眼柔光：开（点击切原图高亮）";
+  });
   prose.querySelectorAll("[data-zoom-src]").forEach((img) => {
     const openZoom = () => actions.openLightbox(img.dataset.zoomSrc, img.dataset.zoomCap);
     img.addEventListener("click", openZoom);
@@ -1298,8 +1214,11 @@ function renderHot100(root) {
       }
 
       <div class="sec-head" style="margin-top:16px;">
-        <h2 class="sec-title">面试官必问的 8 道 IssueLens 项目压测题</h2>
-        <span class="sec-sub">W11–W12 必须脱稿流畅应答</span>
+        <div>
+          <h2 class="sec-title">面试官必问的 8 道 IssueLens 项目压测题</h2>
+          <span class="sec-sub">W11–W12 必须脱稿流畅应答 · 已接入模拟面试官防自嗨专场</span>
+        </div>
+        <button type="button" class="btn-solid" style="padding:9px 15px;font-size:13px;" id="btn-h100-start-stress">进入 8 道项目压测专场模面 →</button>
       </div>
 
       <div class="hot100-grid stagger-grid">
@@ -1322,6 +1241,8 @@ function renderHot100(root) {
       renderHot100(root);
     });
   });
+
+  root.querySelector("#btn-h100-start-stress")?.addEventListener("click", () => actions.startProjectStressMock());
 
   root.querySelectorAll("[data-h100-note]").forEach((btn) => {
     btn.addEventListener("click", () => actions.openNote(btn.dataset.h100Note));
@@ -1351,7 +1272,10 @@ function safeDecode(str) {
 function buildHashFromState() {
   if (state.view === "note" && state.activeNoteId) return `#note/${encodeURIComponent(state.activeNoteId)}`;
   if (state.view === "handbook") return `#handbook/${encodeURIComponent(state.chapterId || "chap-3")}`;
-  if (state.view === "mock") return state.mockFocusNodeId ? `#mock/${encodeURIComponent(state.mockFocusNodeId)}` : "#mock";
+  if (state.view === "mock") {
+    if (state.mockMode === "project_stress") return "#mock/project_stress";
+    return state.mockFocusNodeId ? `#mock/${encodeURIComponent(state.mockFocusNodeId)}` : "#mock";
+  }
   if (state.view === "labs") return state.activeLabId ? `#labs/${encodeURIComponent(state.activeLabId)}` : "#labs";
   if (state.view === "library") return state.activeDocPath ? `#library/${encodeURIComponent(state.activeDocPath)}` : "#library";
   if (state.view === "hot100") return "#hot100";
@@ -1396,7 +1320,13 @@ function applyHashRoute(rawHash) {
   }
   if (head === "mock") {
     state.view = "mock";
-    state.mockFocusNodeId = tail && appData?.nodes?.some((n) => n.id === tail) ? tail : null;
+    if (tail === "project_stress") {
+      state.mockMode = "project_stress";
+      state.mockFocusNodeId = null;
+    } else {
+      state.mockMode = "deep_drill";
+      state.mockFocusNodeId = tail && appData?.nodes?.some((n) => n.id === tail) ? tail : null;
+    }
     return true;
   }
   if (head === "labs") {
@@ -1446,7 +1376,7 @@ function renderCurrentView(opts = {}) {
     renderLabsPage(root, (labId) => {
       state.activeLabId = labId;
       syncHashFromState(false);
-    });
+    }, appData);
   } else if (state.view === "library") renderLibrary(root);
   else if (state.view === "hot100") renderHot100(root);
 
@@ -1475,12 +1405,22 @@ const actions = {
     return ok;
   },
   switchView(viewName) {
-    if (viewName === "mock") state.mockFocusNodeId = null;
+    if (viewName === "mock") {
+      state.mockFocusNodeId = null;
+      state.mockMode = "deep_drill";
+    }
     state.view = viewName;
     renderCurrentView();
   },
   startMockForNode(nodeId) {
     state.mockFocusNodeId = nodeId || null;
+    state.mockMode = "deep_drill";
+    state.view = "mock";
+    renderCurrentView();
+  },
+  startProjectStressMock() {
+    state.mockFocusNodeId = null;
+    state.mockMode = "project_stress";
     state.view = "mock";
     renderCurrentView();
   },

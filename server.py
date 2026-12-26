@@ -1711,7 +1711,11 @@ class StudyHandbookHandler(BaseHTTPRequestHandler):
 
             catalog = parse_master_catalog()
             valid_ids = {n["id"] for n in catalog["nodes"]} | {c["id"] for c in state.get("customNodes", [])}
+            rank_order = {"failed": 0, "stumbled": 1, "fluent": 2}
             deduped: dict[str, str] = {}
+            fluent_cnt = 0
+            stumbled_cnt = 0
+            failed_cnt = 0
             for item in results:
                 if not isinstance(item, dict):
                     self._send_json({"error": "each result item must be an object"}, 400)
@@ -1724,23 +1728,26 @@ class StudyHandbookHandler(BaseHTTPRequestHandler):
                 if rating not in ("fluent", "stumbled", "failed"):
                     self._send_json({"error": f"invalid rating: {rating!r}"}, 400)
                     return
-                deduped[nid.strip()] = rating
-
-            weak = set(state.get("weakNodeIds", []))
-            fluent_cnt = 0
-            stumbled_cnt = 0
-            failed_cnt = 0
-            for nid, rating in deduped.items():
+                clean_nid = nid.strip()
                 if rating == "fluent":
                     fluent_cnt += 1
+                elif rating == "stumbled":
+                    stumbled_cnt += 1
+                else:
+                    failed_cnt += 1
+                prev_r = deduped.get(clean_nid)
+                if prev_r is None or rank_order[rating] < rank_order[prev_r]:
+                    deduped[clean_nid] = rating
+
+            weak = set(state.get("weakNodeIds", []))
+            for nid, rating in deduped.items():
+                if rating == "fluent":
                     weak.discard(nid)
                     _schedule_srs(state, nid, 168, kind="node", streak=1)
                 elif rating == "stumbled":
-                    stumbled_cnt += 1
                     weak.add(nid)
                     _schedule_srs(state, nid, 48, kind="node", streak=0)
                 else:
-                    failed_cnt += 1
                     weak.add(nid)
                     _schedule_srs(state, nid, 24, kind="node", streak=0)
             _bump_activity(state, 3)
@@ -1753,7 +1760,7 @@ class StudyHandbookHandler(BaseHTTPRequestHandler):
                 "scope": scope,
                 "score": max(0, min(100, int(round(raw_score)))),
                 "durationSeconds": max(0, min(3600, int(round(raw_dur)))),
-                "total": len(deduped),
+                "total": len(results),
                 "fluent": fluent_cnt,
                 "stumbled": stumbled_cnt,
                 "failed": failed_cnt,

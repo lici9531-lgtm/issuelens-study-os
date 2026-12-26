@@ -25,6 +25,16 @@ def _clean_plain_caption(text: str, limit: int = 124) -> str:
     return cut.rstrip("（(：:、,") + "…"
 
 
+def _step2_caption(sec: dict[str, Any]) -> str:
+    body = str(sec.get("body", "") or "").strip()
+    bullets = sec.get("bullets") or []
+    if bullets and (len(body) < 48 or body.endswith(("：", ":"))):
+        first_b = str(bullets[0] or "").strip()
+        if first_b:
+            body = f"{body} {first_b}" if body and not body.endswith(("：", ":")) else f"{body}{first_b}"
+    return _clean_plain_caption(body, 130)
+
+
 def _gap_node(
     *,
     nid: str,
@@ -83,7 +93,7 @@ def _gap_node(
                 "subtitle": f"对标 2025–2026 真实大厂面经（{market_source}）",
                 "steps": [
                     {"badge": "痛点现场", "label": "Step 1 · 真实线上事故或面试提问场景", "caption": _clean_plain_caption(story, 120), "metric": f"{freq} 级高频"},
-                    {"badge": "底层机制", "label": f"Step 2 · {deep_sections[0]['title']}", "caption": _clean_plain_caption(deep_sections[0]["body"], 130), "metric": "核心原理"},
+                    {"badge": "底层机制", "label": f"Step 2 · {deep_sections[0]['title']}", "caption": _step2_caption(deep_sections[0]), "metric": "核心原理"},
                     {"badge": "避坑边界", "label": f"Step 3 · {diff['badTitle']} → {diff['goodTitle']}", "caption": _clean_plain_caption(diff["goodWhy"], 130), "metric": "生产级修法"},
                     {"badge": "面试反杀", "label": "Step 4 · 大厂三连追问过关口径", "caption": _clean_plain_caption(tree[-1]["a"], 130), "metric": "真过关"},
                 ],
@@ -119,7 +129,7 @@ MARKET_GAP_NODES: list[dict[str, Any]] = [
         freq="S",
         market_source="字节/腾讯/美团后端一面必考 (>70% 即使写 PG 也会问 MySQL)",
         svg_diagram="mvcc-locks",
-        stepper_engine="mvcc",
+        stepper_engine="innodb-2pc",
         story="很多同学简历写了 PostgreSQL，结果字节/美团一面面试官开口就是：「你说说 MySQL 的 WAL、Redo Log 和 Binlog 为什么要两阶段提交？只写一个不行吗？」\n\n如果只背过 PG 而没打通 MySQL InnoDB 的三日志分工，一面很容易直接挂在基础底座。",
         intuition="记住一句话分工：**Undo Log 管回滚与 MVCC 快照（逻辑反向日志）、Redo Log 管断电崩溃恢复（InnoDB 引擎层物理循环写 WAL）、Binlog 管主从复制与归档（Server 层逻辑追加写）**；两阶段提交（Prepare → 写 Binlog → Commit）专门防止断电后主库与从库数据不一致！",
         deep_sections=[
@@ -184,7 +194,7 @@ MARKET_GAP_NODES: list[dict[str, Any]] = [
         freq="S",
         market_source="字节/美团/阿里后端一面 TOP-3 必考原题",
         svg_diagram="mvcc-locks",
-        stepper_engine="mvcc",
+        stepper_engine="next-key-lock",
         story="大厂面试官最爱挖的 MySQL 坑就是：「InnoDB 默认 RR 级别彻底解决幻读了吗？」\n\n回答「解决了」扣一半，回答「没解决」也扣一半——真正满分答案必须精准区分**快照读**、**当前读**以及两者混用触发幻读的精确场景！",
         intuition="InnoDB 在 RR 下用两套武器分治幻读：**普通 `SELECT`（快照读）靠事务首条语句固定的 ReadView（MVCC）防幻读；`SELECT ... FOR UPDATE / UPDATE`（当前读）靠 Next-Key Lock（行锁 + 间隙锁）锁住区间防别人插入**。但如果同一事务先快照读、再对别的事务刚插的新行执行 `UPDATE`（把新行 `trx_id` 改成自己），再快照读就会「看见幻影行」！",
         deep_sections=[
@@ -529,9 +539,9 @@ MARKET_GAP_NODES: list[dict[str, Any]] = [
         section="5.1 LLM 工程调用与上下文工程（2026 S 级高频）",
         color="#5E4BD1",
         freq="S",
-        market_source="字节/月之暗面/MiniMax/Coze/Manus 2026 一面必考 S 级热点",
+        market_source="字节/Kimi/MiniMax/Coze 2026 一面必考 S 级热点",
         svg_diagram="agent-fsm-mcp",
-        stepper_engine="agent",
+        stepper_engine="prompt-cache",
         story="2026 年 AI Agent 面试最火的词已经从 Prompt Engineering 升级为 **Context Engineering（上下文工程）**！\n\n面试官直接甩题：「一个 10 轮工具调用的 Agent 为什么 Token 费用是平方级增长？怎么利用 Prompt Caching 把成本打 1 折？哪些看似无害的代码写法会瞬间击穿 Prefix Cache？」",
         intuition="多轮 Agent 每轮都要把历史消息全量重发一遍，导致输入 Token 呈 O(N²) 增长！**Prompt Caching（Prefix KV Cache 复用）** 让「完全一致的前缀」只需算一次 Prefill（降价 50%–90%、大幅降低 **TTFT 首字延迟**）；**缓存最大杀手是在 System Prompt 开头放动态时间戳或每轮增删 Tool 定义！**",
         deep_sections=[

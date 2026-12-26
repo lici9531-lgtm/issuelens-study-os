@@ -27,14 +27,22 @@ export function setActiveLab(id) {
   activeLabId = id;
 }
 
-export function renderLabsPage(container, onSelectLab = null) {
+export function renderLabsPage(container, onSelectLab = null, appData = null) {
   stopLabAnimations();
 
+  const nodeMap = new Map((appData?.nodes || []).map((n) => [n.id, n]));
+  const statusTag = (nodeId, fallbackWeek) => {
+    const n = nodeMap.get(nodeId);
+    if (!n) return fallbackWeek;
+    const st = n.status === "mastered" ? "已真过关 ✓" : n.status === "partial" ? "48h 复测" : "S 级待攻克";
+    return `${n.week} · ${n.code} · ${st}`;
+  };
+
   const tabs = [
-    { id: "hybrid-rrf", k: "W03 · IssueLens", title: "Hybrid Search × RRF", sub: "复现 Bad Case #1 (2.14.4)" },
-    { id: "mvcc", k: "明日 3.4.1 预习", title: "PostgreSQL MVCC", sub: "xmin/xmax · RC vs RR 快照" },
-    { id: "asyncio-loop", k: "下周 4.2.0 必修", title: "FastAPI Event Loop", sub: "直观看透同步阻塞卡死协程" },
-    { id: "lru-cache", k: "明日手撕 LC 146", title: "LRU 双向链表 + 哈希", sub: "O(1) 提头与淘汰同步删键" },
+    { id: "hybrid-rrf", k: statusTag("kp-3.3.2", "W03 · IssueLens"), title: "Hybrid Search × RRF", sub: "复现 Bad Case #1 (2.14.4)" },
+    { id: "mvcc", k: statusTag("kp-3.4.1", "W03 · 3.4.1"), title: "PostgreSQL MVCC", sub: "xmin/xmax · RC vs RR 快照" },
+    { id: "asyncio-loop", k: statusTag("kp-5.3.4", "W05 · asyncio"), title: "FastAPI Event Loop", sub: "直观看透同步阻塞卡死协程" },
+    { id: "lru-cache", k: statusTag("kp-2.4.3", "W02 · LC 146"), title: "LRU 双向链表 + 哈希", sub: "O(1) 提头与淘汰同步删键" },
   ];
 
   container.innerHTML = `
@@ -50,7 +58,7 @@ export function renderLabsPage(container, onSelectLab = null) {
           .map(
             (t) => `
           <button type="button" role="tab" aria-selected="${activeLabId === t.id ? "true" : "false"}" class="lab-pill-card ${activeLabId === t.id ? "active" : ""}" data-lab="${t.id}">
-            <div class="mono" style="font-size:10.5px;color:var(--cobalt);font-weight:700;margin-bottom:4px;">${t.k}</div>
+            <div class="mono" style="font-size:10.5px;color:var(--cobalt);font-weight:700;margin-bottom:4px;">${escapeHtml(t.k)}</div>
             <div style="font-size:15px;font-weight:700;margin-bottom:3px;">${t.title}</div>
             <div style="font-size:12px;color:var(--ink-muted);">${t.sub}</div>
           </button>`
