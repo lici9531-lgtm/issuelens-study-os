@@ -19,6 +19,7 @@ import binascii
 import contextlib
 import copy
 import fcntl
+import gzip
 import hashlib
 import io
 import ipaddress
@@ -918,8 +919,66 @@ def _is_peer_allowed_tailscale_only(peer_ip: str) -> bool:
 
 
 class StudyHandbookHandler(BaseHTTPRequestHandler):
+    protocol_version = "HTTP/1.1"
+    _COMPRESSIBLE_PREFIXES = (
+        "application/json",
+        "application/javascript",
+        "text/",
+        "image/svg+xml",
+    )
+
     def log_message(self, format: str, *args: Any) -> None:
         return
+
+    def _accepts_gzip(self) -> bool:
+        ae = str(self.headers.get("Accept-Encoding", "") or "").lower()
+        return "gzip" in ae
+
+    def _matches_etag(self, etag: str) -> bool:
+        inm = str(self.headers.get("If-None-Match", "") or "").strip()
+        if not inm:
+            return False
+        if inm == "*":
+            return True
+        candidates = [c.strip() for c in inm.split(",")]
+        return etag in candidates or f"W/{etag}" in candidates or etag.removeprefix("W/") in [c.removeprefix("W/") for c in candidates]
+
+    def _send_bytes(
+        self,
+        raw: bytes,
+        content_type: str,
+        status: int = 200,
+        cache_control: str = "no-store",
+        etag: str | None = None,
+        extra_headers: dict[str, str] | None = None,
+    ) -> None:
+        if status == 200 and etag and self._matches_etag(etag):
+            self.send_response(304)
+            self.send_header("ETag", etag)
+            self.send_header("Cache-Control", cache_control)
+            self.send_header("Vary", "Accept-Encoding")
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+            return
+
+        compressible = any(content_type.lower().startswith(p) for p in self._COMPRESSIBLE_PREFIXES)
+        use_gzip = compressible and len(raw) >= 512 and self._accepts_gzip()
+        payload = gzip.compress(raw, compresslevel=5) if use_gzip else raw
+
+        self.send_response(status)
+        self.send_header("Content-Type", content_type)
+        self.send_header("Content-Length", str(len(payload)))
+        self.send_header("Cache-Control", cache_control)
+        if etag:
+            self.send_header("ETag", etag)
+        if compressible:
+            self.send_header("Vary", "Accept-Encoding")
+        if use_gzip:
+            self.send_header("Content-Encoding", "gzip")
+        for k, v in (extra_headers or {}).items():
+            self.send_header(k, v)
+        self.end_headers()
+        self.wfile.write(payload)
 
     def _enforce_network_guard(self) -> bool:
         if not _is_tailscale_only_enabled():
@@ -947,14 +1006,16 @@ class StudyHandbookHandler(BaseHTTPRequestHandler):
             return xff.split(",")[0].strip()[:64]
         return str(self.client_address[0]) if self.client_address else "unknown"
 
-    def _send_json(self, data: Any, status: int = 200) -> None:
+    def _send_json(self, data: Any, status: int = 200, cache_control: str = "no-store", use_etag: bool = False) -> None:
         raw = json.dumps(data, ensure_ascii=False).encode("utf-8")
-        self.send_response(status)
-        self.send_header("Content-Type", "application/json; charset=utf-8")
-        self.send_header("Content-Length", str(len(raw)))
-        self.send_header("Cache-Control", "no-store")
-        self.end_headers()
-        self.wfile.write(raw)
+        etag = f'"{hashlib.sha256(raw).hexdigest()[:24]}"' if (use_etag and status == 200) else None
+        self._send_bytes(
+            raw,
+            "application/json; charset=utf-8",
+            status=status,
+            cache_control=cache_control,
+            etag=etag,
+        )
 
     def _read_json_body(self) -> tuple[dict[str, Any] | None, int]:
         try:
@@ -1032,7 +1093,8 @@ class StudyHandbookHandler(BaseHTTPRequestHandler):
             return
 
         if route in ("/api/bootstrap", "/api/sync"):
-            self._send_json(build_bootstrap_payload())
+            cc = "private, no-cache" if route == "/api/bootstrap" else "no-store"
+            self._send_json(build_bootstrap_payload(), cache_control=cc, use_etag=(route == "/api/bootstrap"))
             return
 
         if route == "/api/note":
@@ -1204,18 +1266,32 @@ class StudyHandbookHandler(BaseHTTPRequestHandler):
         if file_path.suffix == ".js": ctype = "application/javascript; charset=utf-8"
         elif file_path.suffix == ".css": ctype = "text/css; charset=utf-8"
         elif file_path.suffix == ".html": ctype = "text/html; charset=utf-8"
+        elif file_path.suffix == ".json": ctype = "application/json; charset=utf-8"
+
+        st = file_path.stat()
+        etag = f'"{st.st_mtime_ns:x}-{st.st_size:x}"'
+        is_private_asset = route.startswith("/assets/imported/") or route.startswith("/assets/pdf_figs/")
+        is_static_image = file_path.suffix.lower() in (".jpg", ".jpeg", ".png", ".webp", ".gif", ".svg", ".ico")
+        if is_private_asset:
+            cc = "private, max-age=86400" if is_auth_enabled() else "private, max-age=3600"
+        elif is_static_image:
+            cc = "public, max-age=604800"
+        else:
+            cc = "public, max-age=0, must-revalidate"
+
+        if self._matches_etag(etag):
+            self._send_bytes(b"", ctype or "application/octet-stream", status=200, cache_control=cc, etag=etag)
+            return
 
         data = file_path.read_bytes()
-        self.send_response(200)
-        self.send_header("Content-Type", ctype or "application/octet-stream")
-        self.send_header("Content-Length", str(len(data)))
-        self.send_header("X-Content-Type-Options", "nosniff")
-        if route.startswith("/assets/imported/") or route.startswith("/assets/pdf_figs/"):
-            self.send_header("Cache-Control", "private, max-age=3600" if is_auth_enabled() else "no-store")
-        else:
-            self.send_header("Cache-Control", "no-store")
-        self.end_headers()
-        self.wfile.write(data)
+        self._send_bytes(
+            data,
+            ctype or "application/octet-stream",
+            status=200,
+            cache_control=cc,
+            etag=etag,
+            extra_headers={"X-Content-Type-Options": "nosniff"},
+        )
 
     def do_POST(self) -> None:
         if not self._enforce_network_guard():

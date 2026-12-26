@@ -1881,15 +1881,17 @@ function initImportModal() {
 
 /* ==================== Boot (with Optional Multi-Device Password Gate) ==================== */
 let pendingAuthPromise = null;
-async function ensureAuthenticated() {
+async function ensureAuthenticated(forcePrompt = false) {
   if (pendingAuthPromise) return pendingAuthPromise;
-  try {
-    const r = await fetch("/api/auth/status", { cache: "no-store" });
-    if (!r.ok) return true;
-    const st = await r.json();
-    if (!st.authRequired || st.authenticated) return true;
-  } catch {
-    return true;
+  if (!forcePrompt) {
+    try {
+      const r = await fetch("/api/auth/status", { cache: "no-store" });
+      if (!r.ok) return true;
+      const st = await r.json();
+      if (!st.authRequired || st.authenticated) return true;
+    } catch {
+      return true;
+    }
   }
 
   pendingAuthPromise = new Promise((resolve) => {
@@ -1921,15 +1923,18 @@ async function ensureAuthenticated() {
 }
 
 async function boot() {
-  await ensureAuthenticated();
   try {
-    const res = await fetch("/api/bootstrap");
+    let res = await fetch("/api/bootstrap");
+    if (res.status === 401) {
+      await ensureAuthenticated(true);
+      res = await fetch("/api/bootstrap");
+    }
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
     appData = await res.json();
   } catch (err) {
     const root = document.getElementById("view-root");
     if (root) {
-      root.innerHTML = `<div class="container-wide"><div class="paper-panel" style="color:var(--rose);"><strong>无法连接本地学习服务（localhost:8765）</strong><p style="margin:8px 0 0;color:var(--ink-secondary);">请确认 <code>server.py</code> 已启动后刷新页面（${escapeHtml(err?.message || "网络不可达")}）。</p></div></div>`;
+      root.innerHTML = `<div class="container-wide"><div class="paper-panel" style="color:var(--rose);"><strong>无法连接学习服务</strong><p style="margin:8px 0 0;color:var(--ink-secondary);">请检查网络连接或确认服务已启动后刷新页面（${escapeHtml(err?.message || "网络不可达")}）。</p></div></div>`;
     }
     return;
   }
@@ -1980,12 +1985,15 @@ async function boot() {
   });
   document.getElementById("btn-open-capture")?.addEventListener("click", () => actions.openQuickCapture());
 
-  // Official Local `agy acp` Slide-Over Drawer (localhost-only, zero token extraction)
+  // Official Local `agy acp` Slide-Over Drawer (localhost-only, non-blocking!)
   acpDrawerCtrl = initAcpDrawer({
     toast,
     openQuickCapture: (opts) => actions.openQuickCapture(opts),
   });
-  await acpDrawerCtrl.refreshStatus();
+  const isLocalHost = ["localhost", "127.0.0.1", "::1", "[::1]"].includes(window.location.hostname);
+  if (isLocalHost) {
+    acpDrawerCtrl.refreshStatus().catch(() => {});
+  }
 
   // Create Note Modal
   document.getElementById("btn-open-create").addEventListener("click", () => actions.openCreateModal());
