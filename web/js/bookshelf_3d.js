@@ -131,14 +131,13 @@ export function renderBookshelfHeroHtml({ parts, chapters, nodes, progress, tota
         <!-- Minimalist Museum Header (Extreme Restraint — Zero SaaS Box Noise) -->
         <header class="press-masthead">
           <div class="press-kicker mono">
-            <span class="press-kicker-dot"></span>
-            <span>[ ISSUELENS EDITION · ${escapeHtml(progress.currentWeek)} ]</span>
+            <span class="press-kicker-dot" aria-hidden="true"></span>[ ISSUELENS EDITION · ${escapeHtml(progress.currentWeek)} ]
           </div>
           <h1 class="press-title">
             后端与 AI Agent 的<span class="press-title-em">实体工程书阁</span>
           </h1>
           <p class="press-subtitle">
-            全书四卷 · ${nodes.length} 篇深挖精讲 · ${totalRealFigs} 张高清原理图 · ${pdfCount} 份教材级 PDF 融合 — 悬停或拖拽旋转每一本 3D 精装卷册，点击翻开即读。
+            全书四卷 · ${nodes.length} 篇深挖精讲 · ${totalRealFigs} 张高清图 · ${pdfCount} 份教材 PDF — 悬停或拖拽 360° 旋转精装卷册，点击即读。
           </p>
         </header>
 

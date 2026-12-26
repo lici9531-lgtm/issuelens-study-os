@@ -70,17 +70,17 @@ const SIM_MODES = [
   },
 ];
 
-// Logical 1200 × 410 coordinate map for crisp HiDPI rendering & hit-testing
+// Logical 1200 × 382 coordinate map for crisp HiDPI rendering & hit-testing
 const STATIONS = [
-  { id: "entry", x: 108, y: 175, w: 124, h: 66, kicker: "01 ENTRY", title: "FastAPI", sub: "Pydantic v2", layerId: "arch-api", noteId: "kp-1.2.1", colorKey: "cobalt" },
-  { id: "fts", x: 334, y: 66, w: 132, h: 56, kicker: "LEXICAL", title: "PG FTS · GIN", sub: "O(m+n) 归并", layerId: "arch-retrieval", noteId: "kp-3.1.2", colorKey: "sage" },
-  { id: "trgm", x: 334, y: 175, w: 132, h: 56, kicker: "FUZZY", title: "pg_trgm", sub: "精确报错串", layerId: "arch-retrieval", noteId: "kp-3.1.3", colorKey: "cobalt" },
-  { id: "vec", x: 334, y: 284, w: 132, h: 56, kicker: "SEMANTIC", title: "pgvector", sub: "22.9 MiB 向量", layerId: "arch-retrieval", noteId: "kp-3.2.3", colorKey: "violet" },
-  { id: "rrf", x: 556, y: 175, w: 124, h: 72, kicker: "03 FUSION", title: "RRF k=60", sub: "0.0595 融合", layerId: "arch-retrieval", noteId: "kp-3.3.2", colorKey: "amber" },
-  { id: "redis", x: 742, y: 175, w: 126, h: 66, kicker: "04 LOCK", title: "Redis Lua", sub: "NX EX 幂等盾", layerId: "arch-async", noteId: "kp-4.3.2", colorKey: "rose" },
-  { id: "agent", x: 924, y: 150, w: 128, h: 66, kicker: "05 AGENT", title: "4-Step FSM", sub: "FastMCP 只读", layerId: "arch-agent", noteId: "kp-5.2.3", colorKey: "violet" },
-  { id: "fallback", x: 924, y: 318, w: 138, h: 54, kicker: "L4 BYPASS", title: "无 LLM 兜底", sub: "确定性 Top-3", layerId: "arch-eval", noteId: "kp-6.3.1", colorKey: "teal" },
-  { id: "gate", x: 1106, y: 175, w: 124, h: 70, kicker: "06 GATE", title: "0 幻觉门禁", sub: "SSE 实名校验", layerId: "arch-eval", noteId: "kp-6.2.1", colorKey: "sage" },
+  { id: "entry", x: 108, y: 174, w: 128, h: 70, kicker: "01 ENTRY", title: "FastAPI", sub: "Pydantic v2", layerId: "arch-api", noteId: "kp-1.2.1", colorKey: "cobalt" },
+  { id: "fts", x: 334, y: 58, w: 138, h: 68, kicker: "LEXICAL", title: "PG FTS · GIN", sub: "O(m+n) 归并", layerId: "arch-retrieval", noteId: "kp-3.1.2", colorKey: "sage" },
+  { id: "trgm", x: 334, y: 174, w: 138, h: 68, kicker: "FUZZY", title: "pg_trgm", sub: "精确报错串", layerId: "arch-retrieval", noteId: "kp-3.1.3", colorKey: "cobalt" },
+  { id: "vec", x: 334, y: 290, w: 138, h: 68, kicker: "SEMANTIC", title: "pgvector", sub: "22.9 MiB 向量", layerId: "arch-retrieval", noteId: "kp-3.2.3", colorKey: "violet" },
+  { id: "rrf", x: 556, y: 174, w: 128, h: 74, kicker: "03 FUSION", title: "RRF k=60", sub: "0.0595 融合", layerId: "arch-retrieval", noteId: "kp-3.3.2", colorKey: "amber" },
+  { id: "redis", x: 742, y: 174, w: 130, h: 70, kicker: "04 LOCK", title: "Redis Lua", sub: "NX EX 幂等盾", layerId: "arch-async", noteId: "kp-4.3.2", colorKey: "rose" },
+  { id: "agent", x: 924, y: 146, w: 134, h: 70, kicker: "05 AGENT", title: "4-Step FSM", sub: "FastMCP 只读", layerId: "arch-agent", noteId: "kp-5.2.3", colorKey: "violet" },
+  { id: "fallback", x: 924, y: 314, w: 144, h: 68, kicker: "L4 BYPASS", title: "无 LLM 兜底", sub: "确定性 Top-3", layerId: "arch-eval", noteId: "kp-6.3.1", colorKey: "teal" },
+  { id: "gate", x: 1106, y: 174, w: 128, h: 72, kicker: "06 GATE", title: "0 幻觉门禁", sub: "SSE 实名校验", layerId: "arch-eval", noteId: "kp-6.2.1", colorKey: "sage" },
 ];
 
 function quadPoint(p0, cp, p1, t) {
@@ -559,7 +559,7 @@ export function mountLiveFlowSim(root, { onSelectLayer, onOpenNote } = {}) {
         ctx.stroke();
       }
 
-      // Station Text
+      // Station Text (clean 18px vertical spacing between kicker / title / sub)
       ctx.textAlign = "center";
       ctx.font = '700 9.5px "JetBrains Mono", ui-monospace, monospace';
       ctx.fillStyle = accent;
@@ -567,11 +567,11 @@ export function mountLiveFlowSim(root, { onSelectLayer, onOpenNote } = {}) {
 
       ctx.font = '700 13px "Inter", "Noto Sans CJK SC", sans-serif';
       ctx.fillStyle = pal.ink;
-      ctx.fillText(st.title, st.x, y + 37);
+      ctx.fillText(st.title, st.x, y + 39);
 
       ctx.font = '500 10px "JetBrains Mono", ui-monospace, monospace';
       ctx.fillStyle = pal.inkSub;
-      ctx.fillText(isOutageAgent ? "503 超时熔断" : st.sub, st.x, y + st.h - 10);
+      ctx.fillText(isOutageAgent ? "503 超时熔断" : st.sub, st.x, y + st.h - 11);
 
       ctx.restore();
     }
