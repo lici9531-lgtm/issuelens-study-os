@@ -16,7 +16,9 @@ from __future__ import annotations
 
 import base64
 import binascii
+import contextlib
 import copy
+import fcntl
 import hashlib
 import io
 import ipaddress
@@ -80,6 +82,19 @@ IMPORTED_DOCS_DIR.mkdir(parents=True, exist_ok=True)
 IMPORTED_ASSETS_DIR.mkdir(parents=True, exist_ok=True)
 
 STATE_LOCK = threading.RLock()
+STATE_LOCK_FILE = STORAGE_DIR / ".user_state.lock"
+
+
+@contextlib.contextmanager
+def _cross_process_state_lock():
+    STORAGE_DIR.mkdir(parents=True, exist_ok=True)
+    with STATE_LOCK:
+        with open(STATE_LOCK_FILE, "a+", encoding="utf-8") as lock_fh:
+            fcntl.flock(lock_fh.fileno(), fcntl.LOCK_EX)
+            try:
+                yield
+            finally:
+                fcntl.flock(lock_fh.fileno(), fcntl.LOCK_UN)
 ALLOWED_IMPORT_EXTS = {".pdf", ".md", ".markdown", ".txt"}
 MAX_IMPORT_BYTES = 30 * 1024 * 1024  # 30 MB
 MAX_PASTE_BYTES = 8 * 1024 * 1024  # 8 MB for clipboard screenshot paste
@@ -921,7 +936,10 @@ class StudyHandbookHandler(BaseHTTPRequestHandler):
     def _is_https_request(self) -> bool:
         xfp = str(self.headers.get("X-Forwarded-Proto", "") or "")
         first_proto = xfp.split(",")[0].strip().lower()
-        return first_proto == "https"
+        if first_proto == "https":
+            return True
+        cfv = str(self.headers.get("CF-Visitor", "") or "").lower()
+        return '"https"' in cfv
 
     def _client_ip(self) -> str:
         xff = str(self.headers.get("X-Forwarded-For", "") or "")
@@ -1375,7 +1393,7 @@ class StudyHandbookHandler(BaseHTTPRequestHandler):
             self._send_json({"ok": True, "grade": res})
             return
 
-        with STATE_LOCK:
+        with _cross_process_state_lock():
             self._handle_post_locked(route, body)
 
     def _handle_post_locked(self, route: str, body: dict[str, Any]) -> None:
@@ -1935,10 +1953,11 @@ class StudyHandbookHandler(BaseHTTPRequestHandler):
 
 
 def main() -> None:
+    bind_host = os.environ.get("BIND_HOST", "0.0.0.0").strip() or "0.0.0.0"
     port = int(os.environ.get("PORT", "8765"))
-    server = ThreadingHTTPServer(("0.0.0.0", port), StudyHandbookHandler)
+    server = ThreadingHTTPServer((bind_host, port), StudyHandbookHandler)
     server.daemon_threads = True
-    print(f"IssueLens 研习手账 running at http://localhost:{port} (Desktop + Downloads PDFs synced)", flush=True)
+    print(f"IssueLens 研习手账 running at http://{bind_host}:{port} (Desktop + Downloads PDFs synced)", flush=True)
     try:
         server.serve_forever()
     except KeyboardInterrupt:
