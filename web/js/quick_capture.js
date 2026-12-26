@@ -198,6 +198,102 @@ export function buildAntigravityMockGradePrompt(q, draft) {
 }
 
 /**
+ * Build a strictly week-scoped Web Gemini Illustrated PDF Study Note Prompt
+ * pre-loaded ONLY with that week's real studied nodes, Feynman notes, synced notes, weak radar & Hot 100!
+ */
+export function buildWeeklyGeminiPdfPrompt(appData, weekKey = "all") {
+  const allNodes = appData?.nodes || [];
+  const chapters = appData?.chapters || [];
+  const weakSet = new Set(appData?.weakNodeIds || []);
+  const isSpecific = /^W\d{2}$/i.test(String(weekKey || "").trim());
+  const wk = isSpecific ? String(weekKey).trim().toUpperCase() : "all";
+  const chap = isSpecific ? chapters.find((c) => c.week === wk) : null;
+  const scopeLabel = isSpecific
+    ? `${wk}${chap ? `（${cleanChapTitle(chap.title)}）` : ""}`
+    : "全 12 周考前冲刺总览";
+
+  const nodes = isSpecific ? allNodes.filter((n) => n.week === wk) : allNodes;
+  const mastered = nodes.filter((n) => n.status === "mastered");
+  const partial = nodes.filter((n) => n.status === "partial");
+  const weakNodes = nodes.filter((n) => weakSet.has(n.id));
+  const noted = nodes.filter((n) => (n.userNote || "").trim() || n.isCustom || n.hasAppendedNotes);
+  const sTodo = nodes.filter((n) => n.interviewFreq === "S" && n.status !== "mastered");
+
+  const hotWeek = isSpecific ? (appData?.hot100?.weeks || []).find((w) => w.week === wk) : null;
+  const hMap = appData?.hot100?.statusMap || {};
+
+  const blocks = [
+    `请你扮演资深后端与 AI Agent 架构师 + 顶级技术教材主编，结合下方我从 IssueLens 研习手账导出的【${scopeLabel}】真实学习记录，为我生成一份适合导出 PDF 珍藏与考前速览的「图文精讲复盘笔记」：`,
+    ``,
+    `### 生成要求`,
+    `1. **严格聚焦范围**：只围绕【${scopeLabel}】展开，绝不发散到无关周次。`,
+    `2. **重点倾斜（拒绝流水账）**：`,
+    `   - 对下方「薄弱复测雷达 / 初过待复测 / 我的费曼与同步笔记」里暴露过的卡壳点，必须**加厚拆解**（为什么容易想错 → 底层机制 → 生产级正确写法）；`,
+    `   - 对已经真过关 [x] 的基础点，用精炼的「5 秒直觉 + 核心对比表」一带而过。`,
+    `3. **结构与图解标准**：`,
+    `   - 每个核心专题按「真实线上痛点 → 底层原理图解（请画清晰结构图/流程图/对比表）→ 正反代码对比 → 大厂 3 层连环追问（一面/二面/三面）与量化回答口径」组织；`,
+    `   - 紧密结合我的核心项目 **IssueLens（PostgreSQL + pgvector + FastAPI + Redis/ARQ + 受控 Agent）** 给出可直接背诵进面试的话术。`,
+    ``,
+    `---`,
+    `### 我在【${scopeLabel}】的真实学习数据快照`,
+    `- 节点统计：共 ${nodes.length} 篇 · 真过关 [x] ${mastered.length} 篇 · 初过待复测 [~] ${partial.length} 篇 · 薄弱雷达 ${weakNodes.length} 项 · 剩余 S 级必考 ${sTodo.length} 项`,
+  ];
+
+  if (weakNodes.length > 0) {
+    blocks.push(``, `#### 1. 薄弱复测雷达（请重点加厚拆解！）`);
+    weakNodes.forEach((n) => {
+      blocks.push(`- **[${n.code} · ${n.interviewFreq || "A"}级] ${n.title}**`);
+      if (n.rich?.intuition) blocks.push(`  - 5 秒直觉：${n.rich.intuition}`);
+      if ((n.userNote || "").trim()) blocks.push(`  - 我的笔记：${n.userNote.trim()}`);
+    });
+  }
+
+  if (mastered.length > 0 || partial.length > 0) {
+    blocks.push(``, `#### 2. 本阶段已学节点（[x] 真过关 / [~] 初过待巩固）`);
+    [...partial, ...mastered].slice(0, 30).forEach((n) => {
+      const st = n.status === "mastered" ? "[x]" : "[~]";
+      blocks.push(`- ${st} **${n.code}**（${n.interviewFreq || "A"}级）${n.title}`);
+    });
+  }
+
+  if (noted.length > 0) {
+    blocks.push(``, `#### 3. 我的费曼复述与反重力同步沉淀笔记`);
+    noted.slice(0, 18).forEach((n) => {
+      blocks.push(`- **${n.code} ${n.title}**`);
+      if ((n.userNote || "").trim()) blocks.push(`  - 费曼复述：${n.userNote.trim().slice(0, 420)}`);
+      (n.appendedSections || []).slice(0, 3).forEach((sec) => {
+        blocks.push(`  - 同步补充「${sec.title}」：${String(sec.body || "").slice(0, 320)}`);
+      });
+      if (n.isCustom && n.rich?.intuition) {
+        blocks.push(`  - 自建同步卡直觉：${n.rich.intuition.slice(0, 320)}`);
+      }
+    });
+  }
+
+  if (hotWeek?.problems?.length) {
+    blocks.push(``, `#### 4. 本周 Hot 100 算法刷题（${hotWeek.topic || ""}）`);
+    hotWeek.problems.forEach((p) => {
+      const st = hMap[p.id] || "none";
+      const mark = st === "blind_ac" ? "[x] 盲敲稳过" : st === "reviewed" ? "[~] 看解 AC 待盲敲" : "[ ] 待刷";
+      blocks.push(`- ${mark} · ${p.label || p.id}`);
+    });
+  }
+
+  if (sTodo.length > 0) {
+    blocks.push(``, `#### 5. 本阶段尚未过关的 S 级高频考点（请顺带给出速通提纲）`);
+    sTodo.slice(0, 15).forEach((n) => {
+      blocks.push(`- [ ] **${n.code}** ${n.isMarketGap ? "【2026真题补漏】" : ""}${n.title}`);
+    });
+  }
+
+  return {
+    prompt: blocks.join("\n"),
+    summary: `${isSpecific ? wk : "全 12 周"} · 真过关 ${mastered.length}/${nodes.length} · 初过 ${partial.length} · 薄弱雷达 ${weakNodes.length} · 个人/同步笔记 ${noted.length} 篇`,
+    weekParam: isSpecific ? wk : "all",
+  };
+}
+
+/**
  * Initialize the Global ⌘J Quick Capture, Antigravity Sync & Optional AI Settings Modal.
  */
 export function initQuickCaptureModal({ getAppData, apiPost, toast, onIngested, pasteImage, onLogout }) {
@@ -233,11 +329,50 @@ export function initQuickCaptureModal({ getAppData, apiPost, toast, onIngested, 
   const settingsForm = modal.querySelector("#cap-settings-form");
   const logoutRow = modal.querySelector("#cap-logout-row");
   const logoutBtn = modal.querySelector("#btn-auth-logout");
+  const pdfWeekSelect = modal.querySelector("#pdf-week-select");
+  const pdfWeekSummary = modal.querySelector("#pdf-week-summary");
+  const pdfPromptPreview = modal.querySelector("#pdf-prompt-preview");
+  const downloadWeeklyLink = modal.querySelector("#btn-download-weekly-md");
 
   let capMode = "new"; // new | append
   let structuredDraft = null;
   let busy = false;
   let lastFocus = null;
+  let currentWeeklyPrompt = "";
+
+  const refreshWeeklyPdfPanel = (forcedWeek = null) => {
+    const data = getAppData();
+    if (!data || !pdfWeekSelect) return;
+    const chapters = data.chapters || [];
+    const weeks = Array.from(new Set(chapters.map((c) => c.week).filter(Boolean)));
+    if (!pdfWeekSelect.options.length) {
+      pdfWeekSelect.innerHTML = [
+        ...weeks.map((wk) => {
+          const ch = chapters.find((c) => c.week === wk);
+          return `<option value="${escapeHtml(wk)}">${escapeHtml(wk)} · ${escapeHtml(cleanChapTitle(ch?.title || wk))}</option>`;
+        }),
+        `<option value="all">全 12 周考前冲刺总册（全部周次）</option>`,
+      ].join("");
+    }
+    if (forcedWeek && (weeks.includes(forcedWeek) || forcedWeek === "all")) {
+      pdfWeekSelect.value = forcedWeek;
+    } else if (!pdfWeekSelect.value) {
+      // Auto-pick the active study week (first chapter with unmastered nodes, else W03)
+      const activeWk =
+        chapters.find((c) => (data.nodes || []).some((n) => n.chapterId === c.id && n.status !== "mastered"))?.week ||
+        weeks[0] ||
+        "all";
+      pdfWeekSelect.value = activeWk;
+    }
+    const built = buildWeeklyGeminiPdfPrompt(data, pdfWeekSelect.value);
+    currentWeeklyPrompt = built.prompt;
+    if (pdfWeekSummary) pdfWeekSummary.textContent = built.summary;
+    if (pdfPromptPreview) pdfPromptPreview.textContent = built.prompt;
+    if (downloadWeeklyLink) {
+      downloadWeeklyLink.href = `/api/export/handbook?week=${encodeURIComponent(built.weekParam)}`;
+      downloadWeeklyLink.textContent = built.weekParam === "all" ? "下载全 12 周总手册 (.md) ↓" : `下载 ${built.weekParam} 精准周复盘 (.md) ↓`;
+    }
+  };
 
   const setTab = (tabName) => {
     tabBtns.forEach((b) => {
@@ -249,6 +384,7 @@ export function initQuickCaptureModal({ getAppData, apiPost, toast, onIngested, 
       if (el) el.hidden = k !== tabName;
     });
     if (tabName === "settings") loadSettings();
+    if (tabName === "sync") refreshWeeklyPdfPanel();
   };
 
   const setCapMode = (m) => {
@@ -390,6 +526,7 @@ export function initQuickCaptureModal({ getAppData, apiPost, toast, onIngested, 
     populateSelects(opts.targetNodeId || "");
     setCapMode(opts.targetNodeId ? "append" : opts.mode || "new");
     setTab(opts.tab || "capture");
+    if (opts.week || opts.tab === "sync") refreshWeeklyPdfPanel(opts.week || null);
     modal.hidden = false;
     setTimeout(() => (opts.tab === "settings" ? aiBaseInput?.focus() : rawInput?.focus()), 30);
   };
@@ -516,6 +653,14 @@ export function initQuickCaptureModal({ getAppData, apiPost, toast, onIngested, 
     } catch (err) {
       toast(`退出失败：${err.message || "请重试"}`);
     }
+  });
+
+  pdfWeekSelect?.addEventListener("change", () => refreshWeeklyPdfPanel(pdfWeekSelect.value));
+
+  modal.querySelector("#btn-copy-weekly-pdf-prompt")?.addEventListener("click", async () => {
+    refreshWeeklyPdfPanel(pdfWeekSelect?.value);
+    const ok = await copyTextWithFallback(currentWeeklyPrompt);
+    toast(ok ? "✓ 已复制该周 Gemini 专题 PDF 完整提示词 + 本周素材！直接粘进网页版 Gemini 即可" : "复制失败，请展开下方预览手动复制");
   });
 
   modal.querySelector("#btn-copy-skill-cmd")?.addEventListener("click", async () => {

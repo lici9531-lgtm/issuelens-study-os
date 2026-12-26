@@ -948,8 +948,11 @@ class StudyHandbookHandler(BaseHTTPRequestHandler):
             return
 
         if route == "/api/export/handbook":
-            md = build_markdown_export(build_bootstrap_payload()).encode("utf-8")
-            fname = f"IssueLens-interview-handbook-{time.strftime('%Y%m%d')}.md"
+            raw_week = (qs.get("week", ["all"])[0] or "all").strip().upper()
+            week_filter = raw_week if re.fullmatch(r"W\d{2}", raw_week) else None
+            md = build_markdown_export(build_bootstrap_payload(), week=week_filter).encode("utf-8")
+            date_tag = time.strftime("%Y%m%d")
+            fname = f"IssueLens-{week_filter}-weekly-review-{date_tag}.md" if week_filter else f"IssueLens-interview-handbook-{date_tag}.md"
             self.send_response(200)
             self.send_header("Content-Type", "text/markdown; charset=utf-8")
             self.send_header("Content-Disposition", f'attachment; filename="{fname}"')

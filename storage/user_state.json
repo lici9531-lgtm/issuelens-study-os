@@ -7,6 +7,9 @@
       "userNote": "",
       "codeSnippet": "",
       "status": "mastered"
+    },
+    "kp-4.1.1": {
+      "status": "todo"
     }
   },
   "customNodes": [],
@@ -34,7 +37,7 @@
   "weakNodeIds": [],
   "mockHistory": [],
   "studyActivity": {
-    "2026-12-26": 2
+    "2026-12-26": 4
   },
   "srsReviews": {
     "sync-1798281701608": {
@@ -44,6 +47,14 @@
       "streak": 0,
       "lastReviewedAt": 1798281701,
       "nextDueAt": 1798454501
+    },
+    "kp-4.1.1": {
+      "id": "kp-4.1.1",
+      "kind": "node",
+      "intervalHours": 48,
+      "streak": 0,
+      "lastReviewedAt": 1798289671,
+      "nextDueAt": 1798462471
     }
   }
 }

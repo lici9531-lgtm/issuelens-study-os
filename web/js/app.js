@@ -706,6 +706,7 @@ function renderHandbook(root) {
                     ? `<button type="button" class="btn-solid" style="padding:9px 15px;font-size:13px;" id="chap-start-first" data-next-note="${escapeHtml(nextTarget.id)}">${nextTarget.status === "mastered" ? "复习本章首节" : `继续攻克：${escapeHtml(nextTarget.code)}`} →</button>`
                     : "";
                 })()}
+                <button type="button" class="btn-outline" style="padding:8.5px 14px;font-size:13px;" id="chap-weekly-pdf">📄 本周复盘 &amp; PDF 提示词</button>
                 <button type="button" class="btn-outline" style="padding:8.5px 14px;font-size:13px;" id="chap-import-new">导入 PDF / MD</button>
                 <button type="button" class="btn-outline" style="padding:8.5px 14px;font-size:13px;" id="chap-add-new">新建卡片</button>
               </div>
@@ -764,6 +765,7 @@ function renderHandbook(root) {
     const nid = e.currentTarget.dataset.nextNote || allChapNodes[0]?.id;
     if (nid) actions.openNote(nid);
   });
+  root.querySelector("#chap-weekly-pdf")?.addEventListener("click", () => actions.openQuickCapture({ tab: "sync", week: chap.week }));
   root.querySelector("#chap-import-new")?.addEventListener("click", () => actions.openImportModal({ chapterId: chap.id }));
   root.querySelector("#chap-add-new")?.addEventListener("click", () => actions.openCreateModal(chap.id));
 

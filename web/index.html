@@ -252,7 +252,7 @@
 
       <div class="cap-tabs" role="tablist" aria-label="速记与联动功能切换">
         <button type="button" role="tab" aria-selected="true" class="cap-tab-btn active" data-cap-tab="capture">⚡ 粘贴聊天入库</button>
-        <button type="button" role="tab" aria-selected="false" class="cap-tab-btn" data-cap-tab="sync">🔗 反重力自动同步 &amp; 导出</button>
+        <button type="button" role="tab" aria-selected="false" class="cap-tab-btn" data-cap-tab="sync">📄 周复盘 · PDF 提示词与同步</button>
         <button type="button" role="tab" aria-selected="false" class="cap-tab-btn" data-cap-tab="settings">⚙ 可选 AI 面试官设置</button>
       </div>
 
@@ -317,32 +317,44 @@
         </form>
       </div>
 
-      <!-- TAB 2: Antigravity Skill Sync & Export & Multi-Device Deployment -->
+      <!-- TAB 2: Weekly Review PDF Prompt Studio, Antigravity Skill Sync & Cloud -->
       <div id="cap-pane-sync" hidden>
         <div class="cap-guide-stack">
+          <div class="cap-guide-card" style="border-color:var(--cobalt-border);">
+            <div class="mono" style="font-size:10.5px;color:var(--cobalt);font-weight:700;margin-bottom:5px;">WEEKLY REVIEW &amp; GEMINI PDF PROMPT STUDIO · 精准按周复盘不臃肿</div>
+            <h4 style="margin:0 0 6px;font-size:15px;">周末一键生成网页版 Gemini 专题 PDF 提示词 + 按周精准导出</h4>
+            <p style="margin:0 0 10px;font-size:12.8px;color:var(--ink-secondary);line-height:1.65;">
+              按周次精准隔离，绝不越叠越多：自动只打包<strong>所选周次</strong>的已学节点、你的费曼复述、`issuelens-sync` 同步避坑点、模面薄弱雷达与当周 Hot 100 进度。
+            </p>
+            <div class="field" style="margin-bottom:10px;">
+              <label class="field-lbl" for="pdf-week-select">选择复盘周次</label>
+              <select id="pdf-week-select"></select>
+            </div>
+            <div class="mono" id="pdf-week-summary" style="font-size:11.5px;color:var(--sage);padding:8px 11px;border-radius:9px;background:var(--surface);border:1px solid var(--border);margin-bottom:10px;">正在统计本周数据...</div>
+            <div style="display:flex;flex-wrap:wrap;gap:8px;align-items:center;">
+              <button type="button" class="btn-solid" style="padding:9px 14px;font-size:12.8px;" id="btn-copy-weekly-pdf-prompt">📋 复制该周 Gemini 专题 PDF 提示词 + 素材</button>
+              <a class="btn-outline" style="display:inline-flex;padding:8.5px 13px;font-size:12.5px;" id="btn-download-weekly-md" href="/api/export/handbook?week=all" download>下载该周复盘手册 (.md) ↓</a>
+            </div>
+            <details class="drill-hint" style="margin-top:10px;">
+              <summary>展开查看即将复制给网页版 Gemini 的完整提示词</summary>
+              <pre class="cap-cmd-box mono" id="pdf-prompt-preview" style="max-height:220px;overflow:auto;white-space:pre-wrap;margin-top:8px;font-size:11.5px;"></pre>
+            </details>
+          </div>
+
           <div class="cap-guide-card">
             <div class="mono" style="font-size:10.5px;color:var(--sage);font-weight:700;margin-bottom:5px;">INSTALLED GLOBAL SKILL · 反重力原生零代码同步</div>
             <h4 style="margin:0 0 6px;font-size:15px;">在任意新反重力对话窗口里，一句话自动入库</h4>
             <p style="margin:0 0 10px;font-size:13px;color:var(--ink-secondary);line-height:1.68;">
-              已为你装好全局技能 <code>~/.gemini/antigravity/skills/issuelens-sync</code>。以后你在任何新会话里学完新知识或做完模拟面试，直接用你现有的反重力订阅说一句：
+              已装好全局技能 <code>~/.gemini/antigravity/skills/issuelens-sync</code>。新会话学完直接说一句即可自动归档进对应周次：
             </p>
             <div class="cap-cmd-box mono">“把我们刚才聊的知识点整理成教材级笔记，用 issuelens-sync 技能存入我的 IssueLens 研习手账。”</div>
             <button type="button" class="pill-action" id="btn-copy-skill-cmd" style="margin-top:9px;">复制这句指令</button>
           </div>
 
           <div class="cap-guide-card">
-            <div class="mono" style="font-size:10.5px;color:var(--cobalt);font-weight:700;margin-bottom:5px;">PORTABLE INTERVIEW HANDBOOK · 考前速查导出</div>
-            <h4 style="margin:0 0 6px;font-size:15px;">一键导出《IssueLens 个人面试复盘手册》</h4>
-            <p style="margin:0 0 10px;font-size:13px;color:var(--ink-secondary);line-height:1.65;">
-              自动汇总你的薄弱雷达、所有费曼复述笔记、同步卡片与剩余 S 级高频清单，生成干净 Markdown 随时手机速览或打印。
-            </p>
-            <a class="btn-solid" style="display:inline-flex;padding:9px 15px;font-size:13px;" href="/api/export/handbook" download>下载个人面试复盘手册 (.md) ↓</a>
-          </div>
-
-          <div class="cap-guide-card">
-            <div class="mono" style="font-size:10.5px;color:var(--amber);font-weight:700;margin-bottom:5px;">MULTI-DEVICE &amp; CLOUD · 手机 / 平板 / 2C2G 云端部署</div>
+            <div class="mono" style="font-size:10.5px;color:var(--amber);font-weight:700;margin-bottom:5px;">MULTI-DEVICE &amp; FREE HOSTING · 多端访问与免费部署</div>
             <p style="margin:0;font-size:12.8px;color:var(--ink-secondary);line-height:1.7;">
-              已备齐 <code>Dockerfile</code>、<code>docker-compose.yml</code>、<code>Caddyfile</code>、PWA 主屏幕图标与密码/Token 鉴权。本机装 Tailscale 立即可在手机访问；上云只需先跑 <code>python3 scripts/bundle_for_cloud.py</code> 打包只读快照，再配 <code>.env</code> 密码与 Token 即可 <code>docker compose --profile https up -d</code>！
+              本机装 <strong>Tailscale</strong>（内网零延迟）或 <strong>Cloudflare Tunnel</strong>（免费公网 HTTPS + 已内置密码锁），手机平板立即可用；也已备齐 <code>Dockerfile</code>、<code>scripts/bundle_for_cloud.py</code> 与 <code>Caddyfile</code>，可免费部署到 Hugging Face Spaces Docker 或任意 2C2G 云服务器。
             </p>
           </div>
         </div>

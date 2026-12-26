@@ -602,11 +602,17 @@ def ai_grade_mock_answer(question: str, reference_answer: str, key_points: list[
         return None, f"解析批改结果失败: {exc}"
 
 
-# ==================== Personal Interview Cheat-Sheet Exporter ====================
-def build_markdown_export(bootstrap: dict[str, Any]) -> str:
-    nodes = bootstrap.get("nodes", [])
+# ==================== Personal Interview Cheat-Sheet & Weekly Exporter ====================
+def build_markdown_export(bootstrap: dict[str, Any], week: str | None = None) -> str:
+    target_week = str(week or "").strip().upper()
+    if not re.fullmatch(r"W\d{2}", target_week):
+        target_week = ""
+
+    all_nodes = bootstrap.get("nodes", [])
+    nodes = [n for n in all_nodes if n.get("week") == target_week] if target_week else all_nodes
     weak_set = set(bootstrap.get("weakNodeIds", []))
     mastered = [n for n in nodes if n.get("status") == "mastered"]
+    partial = [n for n in nodes if n.get("status") == "partial"]
     weak_nodes = [n for n in nodes if n.get("id") in weak_set]
     s_todo = [n for n in nodes if n.get("interviewFreq") == "S" and n.get("status") != "mastered"]
     gap_count = sum(1 for n in nodes if n.get("isMarketGap"))
@@ -617,16 +623,31 @@ def build_markdown_export(bootstrap: dict[str, Any]) -> str:
         or n.get("hasAppendedNotes")
     ]
 
+    heading = (
+        f"# IssueLens {target_week} 精准周复盘手册（导出时间：{time.strftime('%Y-%m-%d %H:%M')}）"
+        if target_week
+        else f"# IssueLens 个人面试复盘总手册（导出时间：{time.strftime('%Y-%m-%d %H:%M')}）"
+    )
     lines = [
-        f"# IssueLens 个人面试复盘手册（导出时间：{time.strftime('%Y-%m-%d %H:%M')}）",
+        heading,
         "",
-        f"- 总知识节点：**{len(nodes)}**（含 {gap_count} 篇 2025–2026 企业真实面经补漏）",
-        f"- 真过关 `[x]`：**{len(mastered)}** · 待复测薄弱雷达：**{len(weak_nodes)}** · 尚未过关 S 级必考：**{len(s_todo)}**",
+        f"- 覆盖范围：**{target_week or '全 12 周汇总'}** · 共 **{len(nodes)}** 篇节点（含 {gap_count} 篇 2025–2026 企业真实面经补漏）",
+        f"- 真过关 `[x]`：**{len(mastered)}** · 初过待复测 `[~]`：**{len(partial)}** · 薄弱雷达：**{len(weak_nodes)}** · 尚未过关 S 级必考：**{len(s_todo)}**",
         "",
     ]
 
+    if target_week and (mastered or partial):
+        lines.append(f"## 零、{target_week} 本周已推进知识点清单（共 {len(mastered) + len(partial)} 篇）")
+        lines.append("")
+        for n in mastered + partial:
+            st = "[x]" if n.get("status") == "mastered" else "[~]"
+            lines.append(f"- {st} **{n.get('code','')}**（{n.get('interviewFreq','A')} 级）{n.get('title','')}")
+            if n.get("rich", {}).get("intuition"):
+                lines.append(f"  - 5 秒直觉：{n['rich']['intuition']}")
+        lines.append("")
+
     if weak_nodes:
-        lines.append("## 一、考前必看 · 薄弱复测雷达（优先清零）")
+        lines.append("## 一、考前必看 · 薄弱复测雷达（优先加厚拆解）")
         lines.append("")
         for n in weak_nodes:
             lines.append(f"### [{n.get('week','')}] {n.get('code','')} {n.get('title','')}（{n.get('interviewFreq','A')} 级）")
@@ -675,8 +696,23 @@ def build_markdown_export(bootstrap: dict[str, Any]) -> str:
                 lines.append("```")
             lines.append("")
 
+    # Include that week's Hot 100 algorithm progress when exporting a specific week
+    if target_week:
+        h_weeks = (bootstrap.get("hot100") or {}).get("weeks", [])
+        h_map = (bootstrap.get("hot100") or {}).get("statusMap", {})
+        wk_hot = next((w for w in h_weeks if w.get("week") == target_week), None)
+        if wk_hot and wk_hot.get("problems"):
+            lines.append(f"## 三、{target_week} Hot 100 算法刷题状态（{wk_hot.get('topic', '')}）")
+            lines.append("")
+            for p in wk_hot["problems"]:
+                st = h_map.get(p["id"], "none")
+                mark = "[x] 盲敲稳过" if st == "blind_ac" else "[~] 看解 AC 待48h盲敲" if st == "reviewed" else "[ ] 未刷"
+                lines.append(f"- {mark} · {p.get('label', p['id'])}")
+            lines.append("")
+
     if s_todo:
-        lines.append(f"## 三、剩余 S 级真实大厂高频必考清单（共 {len(s_todo)} 项，冲刺优先）")
+        sec_num = "四" if target_week else "三"
+        lines.append(f"## {sec_num}、剩余 S 级真实大厂高频必考清单（共 {len(s_todo)} 项，冲刺优先）")
         lines.append("")
         for n in s_todo:
             tag = "【真题补漏】" if n.get("isMarketGap") else ""
