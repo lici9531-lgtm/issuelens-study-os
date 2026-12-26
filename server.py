@@ -19,6 +19,7 @@ import binascii
 import copy
 import hashlib
 import io
+import ipaddress
 import json
 import math
 import mimetypes
@@ -879,9 +880,43 @@ def ingest_uploaded_file(body: dict[str, Any], state: dict[str, Any]) -> tuple[d
     }, 200
 
 
+_TAILSCALE_ALLOWED_NETS = (
+    ipaddress.ip_network("127.0.0.0/8"),
+    ipaddress.ip_network("::1/128"),
+    ipaddress.ip_network("100.64.0.0/10"),
+    ipaddress.ip_network("fd7a:115c:a1e0::/48"),
+)
+
+
+def _is_tailscale_only_enabled() -> bool:
+    return os.environ.get("ISSUELENS_TAILSCALE_ONLY", "").strip().lower() in ("1", "true", "yes")
+
+
+def _is_peer_allowed_tailscale_only(peer_ip: str) -> bool:
+    try:
+        ip_obj = ipaddress.ip_address((peer_ip or "").split("%", 1)[0].strip())
+        if isinstance(ip_obj, ipaddress.IPv6Address) and ip_obj.ipv4_mapped:
+            ip_obj = ip_obj.ipv4_mapped
+        return any(ip_obj in net for net in _TAILSCALE_ALLOWED_NETS)
+    except ValueError:
+        return False
+
+
 class StudyHandbookHandler(BaseHTTPRequestHandler):
     def log_message(self, format: str, *args: Any) -> None:
         return
+
+    def _enforce_network_guard(self) -> bool:
+        if not _is_tailscale_only_enabled():
+            return True
+        peer_ip = str(self.client_address[0]) if self.client_address else ""
+        if _is_peer_allowed_tailscale_only(peer_ip):
+            return True
+        self._send_json(
+            {"error": "仅允许本机 localhost 或 Tailscale 私人内网设备访问"},
+            403,
+        )
+        return False
 
     def _is_https_request(self) -> bool:
         xfp = str(self.headers.get("X-Forwarded-Proto", "") or "")
@@ -922,6 +957,8 @@ class StudyHandbookHandler(BaseHTTPRequestHandler):
             return None, 400
 
     def do_GET(self) -> None:
+        if not self._enforce_network_guard():
+            return
         parsed = urllib.parse.urlparse(self.path)
         route = parsed.path
         qs = urllib.parse.parse_qs(parsed.query)
@@ -1163,6 +1200,8 @@ class StudyHandbookHandler(BaseHTTPRequestHandler):
         self.wfile.write(data)
 
     def do_POST(self) -> None:
+        if not self._enforce_network_guard():
+            return
         parsed = urllib.parse.urlparse(self.path)
         route = parsed.path
         body, status = self._read_json_body()
