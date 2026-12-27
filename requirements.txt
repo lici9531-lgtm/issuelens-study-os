@@ -1,0 +1,3 @@
+# IssueLens 研习手账 uses 100% Python standard library at runtime
+# so Google Cloud Run Starter Tier (--no-build) starts with zero native wheel builds.
+# Optional local enhancement: Pillow (auto-detected if present).

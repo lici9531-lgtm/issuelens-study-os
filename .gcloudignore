@@ -1,0 +1,17 @@
+.git
+.gitignore
+.dockerignore
+.env
+__pycache__/
+*.pyc
+*.pyo
+.pytest_cache/
+storage/secrets.json
+storage/.session_secret
+storage/.user_state.lock
+storage/acp_sandbox/
+storage/.bundle_staging/
+storage/.bundle_old/
+storage/*.bak
+Caddyfile
+docker-compose.yml

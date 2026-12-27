@@ -37,9 +37,13 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
 
-from PIL import Image
+try:
+    from PIL import Image
+except ImportError:
+    Image = None  # Pure-stdlib Cloud Run Starter Tier fallback
 
 from acp_bridge import ACP_BRIDGE, is_local_acp_allowed
+from cloud_store import is_firestore_enabled, load_firestore_state, save_firestore_state
 from knowledge_content import get_rich_note, pick_svg_diagram
 from knowledge_deep_v3 import ARCHITECTURE_LAYERS, ensure_v3_defaults_for_custom
 from knowledge_market_gaps import get_market_gap_nodes, infer_interview_freq
@@ -150,6 +154,25 @@ STUDY_PDF_KEYWORDS = (
 )
 
 
+def _detect_image_header(data: bytes) -> tuple[str, int, int] | None:
+    """Pure-stdlib image format & dimension detector for PNG/JPEG/GIF/WEBP when Pillow is unavailable."""
+    if len(data) < 24:
+        return None
+    if data[:8] == b"\x89PNG\r\n\x1a\n":
+        w = int.from_bytes(data[16:20], "big")
+        h = int.from_bytes(data[20:24], "big")
+        return ("png", w, h)
+    if data[:6] in (b"GIF87a", b"GIF89a"):
+        w = int.from_bytes(data[6:8], "little")
+        h = int.from_bytes(data[8:10], "little")
+        return ("gif", w, h)
+    if data[:4] == b"RIFF" and data[8:12] == b"WEBP":
+        return ("webp", 800, 600)
+    if data[:3] == b"\xff\xd8\xff":
+        return ("jpg", 800, 600)
+    return None
+
+
 def load_user_state() -> dict[str, Any]:
     default = {
         "nodeOverrides": {},
@@ -163,18 +186,22 @@ def load_user_state() -> dict[str, Any]:
         "srsReviews": {},
     }
     with STATE_LOCK:
-        if not STATE_FILE.exists():
+        data: dict[str, Any] | None = None
+        if is_firestore_enabled():
+            data = load_firestore_state()
+        if data is None and STATE_FILE.exists():
+            try:
+                loaded = json.loads(STATE_FILE.read_text(encoding="utf-8"))
+                if isinstance(loaded, dict):
+                    data = loaded
+            except Exception:
+                data = None
+        if not isinstance(data, dict):
             return default
-        try:
-            data = json.loads(STATE_FILE.read_text(encoding="utf-8"))
-            if not isinstance(data, dict):
-                return default
-            for k, v in default.items():
-                if not isinstance(data.get(k), type(v)):
-                    data[k] = copy.deepcopy(v)
-            return data
-        except Exception:
-            return default
+        for k, v in default.items():
+            if not isinstance(data.get(k), type(v)):
+                data[k] = copy.deepcopy(v)
+        return data
 
 
 def _bump_activity(state: dict[str, Any], amount: int = 1) -> None:
@@ -230,6 +257,8 @@ def collect_real_activity_heatmap(user_activity: dict[str, Any]) -> dict[str, in
 def save_user_state(state: dict[str, Any]) -> None:
     payload = json.dumps(state, ensure_ascii=False, indent=2)
     with STATE_LOCK:
+        if is_firestore_enabled():
+            save_firestore_state(state)
         fd, tmp_name = tempfile.mkstemp(prefix="user_state_", suffix=".tmp", dir=str(STORAGE_DIR))
         try:
             with os.fdopen(fd, "w", encoding="utf-8") as f:
@@ -256,9 +285,15 @@ def filter_extracted_pngs(img_dir: Path, slug: str, filename: str) -> list[dict[
             if img_path.stat().st_size < 12 * 1024:
                 img_path.unlink(missing_ok=True)
                 continue
-            with Image.open(img_path) as im:
-                w, h = im.size
-                if w < 220 or h < 140 or im.mode in ("1", "L", "LA"):
+            if Image is not None:
+                with Image.open(img_path) as im:
+                    w, h = im.size
+                    if w < 220 or h < 140 or im.mode in ("1", "L", "LA"):
+                        img_path.unlink(missing_ok=True)
+                        continue
+            else:
+                meta = _detect_image_header(img_path.read_bytes()[:32])
+                if not meta or meta[1] < 220 or meta[2] < 140:
                     img_path.unlink(missing_ok=True)
                     continue
         except Exception:
@@ -1699,17 +1734,27 @@ class StudyHandbookHandler(BaseHTTPRequestHandler):
                 self._send_json({"error": "image size must be between 1B and 8MB"}, 413 if len(img_bytes) > MAX_PASTE_BYTES else 400)
                 return
             try:
-                with Image.open(io.BytesIO(img_bytes)) as im:
-                    fmt = (im.format or "").upper()
-                    if fmt not in ("PNG", "JPEG", "WEBP", "GIF"):
+                if Image is not None:
+                    with Image.open(io.BytesIO(img_bytes)) as im:
+                        fmt = (im.format or "").upper()
+                        if fmt not in ("PNG", "JPEG", "WEBP", "GIF"):
+                            self._send_json({"error": "unsupported image format (PNG/JPEG/WEBP/GIF only)"}, 400)
+                            return
+                        w, h = im.size
+                        if w < 4 or h < 4 or w > 8000 or h > 8000:
+                            self._send_json({"error": "invalid image dimensions"}, 400)
+                            return
+                        im.verify()
+                        ext = "jpg" if fmt == "JPEG" else fmt.lower()
+                else:
+                    meta = _detect_image_header(img_bytes)
+                    if not meta:
                         self._send_json({"error": "unsupported image format (PNG/JPEG/WEBP/GIF only)"}, 400)
                         return
-                    w, h = im.size
+                    ext, w, h = meta
                     if w < 4 or h < 4 or w > 8000 or h > 8000:
                         self._send_json({"error": "invalid image dimensions"}, 400)
                         return
-                    im.verify()
-                    ext = "jpg" if fmt == "JPEG" else fmt.lower()
             except Exception:
                 self._send_json({"error": "corrupted or invalid image file"}, 400)
                 return

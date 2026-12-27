@@ -54,6 +54,14 @@ def _get_session_secret() -> bytes:
         if env_sec:
             _CACHED_SESSION_SECRET = env_sec.encode("utf-8")
             return _CACHED_SESSION_SECRET
+        # On ephemeral Cloud Run containers, derive a stable HMAC key from configured credentials
+        # so 14-day login cookies survive scale-to-zero restarts without requiring an extra env var.
+        if os.environ.get("K_SERVICE"):
+            pwd, tok = get_auth_config()
+            if pwd or tok:
+                derived = hashlib.sha256(f"issuelens-cloudrun-session:{pwd}:{tok}".encode("utf-8")).hexdigest()
+                _CACHED_SESSION_SECRET = derived.encode("utf-8")
+                return _CACHED_SESSION_SECRET
         if SESSION_KEY_FILE.exists():
             raw = SESSION_KEY_FILE.read_text(encoding="utf-8").strip()
             if len(raw) >= 32:
