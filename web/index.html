@@ -40,21 +40,31 @@
           <kbd>⌘K</kbd>
         </button>
         <button type="button" class="nav-icon-btn mono" id="btn-open-acp" title="直连本机官方反重力 (agy acp) 实时追问与答疑（仅本机 localhost）" hidden>
-          <span>⚡ 问反重力</span>
+          <span>✦ 问反重力</span>
         </button>
-        <button type="button" class="nav-cta-btn" id="btn-open-capture" title="反重力对话一键速记入库、周复盘 PDF 提示词与可选 AI 设置 (⌘J)">
-          <svg class="ui-ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M13 2L4 14h7l-1 8 9-12h-7l1-8z"/></svg>
+        <button type="button" class="nav-cta-btn calm-nav-cta" id="btn-open-capture" title="反重力对话一键速记入库、周复盘 PDF 提示词与可选 AI 设置 (⌘J)">
+          <svg class="ui-ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 20h9M16.5 3.5a2.12 2.12 0 013 3L7 19l-4 1 1-4L16.5 3.5z"/></svg>
           <span>速记</span>
         </button>
-        <button type="button" class="nav-icon-btn" id="btn-open-import" title="拖入 PDF 或 Markdown 笔记自动解析配图入库" aria-label="导入 PDF 或 Markdown">
-          <svg class="ui-ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12m0 0l-4-4m4 4l4-4M4 17v2a2 2 0 002 2h12a2 2 0 002-2v-2"/></svg>
-        </button>
-        <button type="button" class="nav-icon-btn" id="btn-open-create" title="手动新建一条知识点卡片" aria-label="新建知识点卡片">
-          <svg class="ui-ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>
-        </button>
-        <button type="button" class="nav-icon-btn" id="btn-sync-now" title="重新扫描桌面学习规划与 Downloads 新 PDF" aria-label="同步新笔记">
-          <svg class="ui-ico" id="sync-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M21 12a9 9 0 11-2.64-6.36L21 8"/><path d="M21 3v5h-5"/></svg>
-        </button>
+        <div class="nav-more-wrap" id="nav-more-wrap">
+          <button type="button" class="nav-icon-btn" id="btn-nav-more" title="导入资料、新建卡片与同步原稿" aria-label="更多资料操作" aria-expanded="false" aria-haspopup="menu">
+            <svg class="ui-ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>
+          </button>
+          <div class="nav-more-menu" id="nav-more-menu" role="menu" hidden>
+            <button type="button" class="nav-more-item" role="menuitem" id="btn-open-import">
+              <svg class="ui-ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12m0 0l-4-4m4 4l4-4M4 17v2a2 2 0 002 2h12a2 2 0 002-2v-2"/></svg>
+              <span>导入 PDF / Markdown</span>
+            </button>
+            <button type="button" class="nav-more-item" role="menuitem" id="btn-open-create">
+              <svg class="ui-ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>
+              <span>手动新建知识卡片</span>
+            </button>
+            <button type="button" class="nav-more-item" role="menuitem" id="btn-sync-now">
+              <svg class="ui-ico" id="sync-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M21 12a9 9 0 11-2.64-6.36L21 8"/><path d="M21 3v5h-5"/></svg>
+              <span>扫描同步最新原稿</span>
+            </button>
+          </div>
+        </div>
         <button type="button" class="nav-icon-btn theme-pill-btn" id="btn-toggle-theme" title="切换暗夜书阁 / 暖纸日光" aria-label="切换阅读主题">
           <span id="theme-icon"><svg class="ui-ico" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M4.93 4.93l1.41 1.41m11.32 11.32l1.41 1.41M2 12h2m16 0h2M4.93 19.07l1.41-1.41m11.32-11.32l1.41-1.41"/></svg></span>
           <span class="theme-pill-txt" id="theme-label">暖纸</span>

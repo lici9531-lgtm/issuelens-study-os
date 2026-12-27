@@ -195,14 +195,14 @@ function daysUntil(dateStr) {
 }
 
 function buildRingSvg(pct, color, labelTop, labelSub) {
-  const r = 30;
+  const r = 34;
   const c = 2 * Math.PI * r;
   const offset = c * (1 - Math.max(0, Math.min(100, pct)) / 100);
   return `
     <div class="ring-box">
-      <svg viewBox="0 0 76 76" aria-hidden="true">
-        <circle class="ring-bg" cx="38" cy="38" r="${r}"></circle>
-        <circle class="ring-fg" cx="38" cy="38" r="${r}" style="stroke:${color};stroke-dasharray:${c.toFixed(1)};stroke-dashoffset:${offset.toFixed(1)};"></circle>
+      <svg viewBox="0 0 82 82" aria-hidden="true">
+        <circle class="ring-bg" cx="41" cy="41" r="${r}"></circle>
+        <circle class="ring-fg" cx="41" cy="41" r="${r}" style="stroke:${color};stroke-dasharray:${c.toFixed(1)};stroke-dashoffset:${offset.toFixed(1)};"></circle>
       </svg>
       <div class="ring-label mono">
         <span>${escapeHtml(labelTop)}</span>
@@ -576,50 +576,46 @@ function renderMetroNodesHtml(allChapNodes) {
   return Array.from(groups.entries())
     .map(
       ([secName, list]) => `
-      <section class="section-group">
-        <h2 class="section-group-title">${escapeHtml(secName.replace(/`([^`]+)`/g, "$1"))}</h2>
-        <div class="metro-timeline stagger-grid">
+      <section class="section-group compact-sec-group">
+        <div class="section-group-head">
+          <h2 class="section-group-title">${escapeHtml(secName.replace(/`([^`]+)`/g, "$1"))}</h2>
+          <span class="mono section-group-count">${list.filter((x) => x.status === "mastered").length}/${list.length}</span>
+        </div>
+        <div class="lesson-list-surface stagger-grid">
           ${list
             .map((n) => {
-              const stLabel = n.status === "mastered" ? "真过关 [x]" : n.status === "partial" ? "待复测 [~]" : "待学习";
+              const stLabel = n.status === "mastered" ? "真过关" : n.status === "partial" ? "初过" : "待学";
               const imgCount = countValidRealImages(n);
               const readMin = n.rich?.readingMin || 6;
-              const hasDrill = Boolean(n.rich?.blindDrill);
-              const stepCount = Array.isArray(n.rich?.visualStepper?.steps) ? n.rich.visualStepper.steps.length : 0;
-              const treeCount = Array.isArray(n.rich?.interviewTree) ? n.rich.interviewTree.length : 0;
-              const metaSummary = [
-                stepCount > 0 ? `${stepCount}步交互动画` : "",
-                n.rich?.codeDiff ? "红绿Diff" : "",
-                treeCount > 0 ? `${treeCount}层追问` : "",
+              const attrs = [
+                `${readMin}m`,
+                imgCount ? `原图×${imgCount}` : "",
+                n.labId ? "沙箱" : "",
+                n.rich?.blindDrill ? "找茬" : "",
               ]
                 .filter(Boolean)
                 .join(" · ");
+              const oneLine = stripInlineMd(n.rich?.intuition || "").replace(/\s+/g, " ").trim();
+              const cleanTitle = String(n.title || "").replace(/([、，。；：！？])\s+/g, "$1");
               return `
-              <div class="metro-node-row">
-                <span class="metro-orb ${escapeHtml(n.status)}" aria-hidden="true"></span>
-                <article class="lesson-card" tabindex="0" role="button" aria-label="打开 ${escapeHtml(n.code)} ${escapeHtml(n.title)}" data-open-note="${escapeHtml(n.id)}">
-                  <div class="lc-top">
-                    <span class="lc-code mono">
-                      ${escapeHtml(n.code)} · ${escapeHtml(n.priority)}
-                      ${n.interviewFreq === "S" ? `<span class="freq-badge s">S 级必考</span>` : n.interviewFreq === "A" ? `<span class="freq-badge a">A 级深挖</span>` : ""}
-                      ${n.isMarketGap ? `<span class="freq-badge gap">真题补漏</span>` : ""}
-                    </span>
-                    <span class="status-badge ${escapeHtml(n.status)}">${stLabel}</span>
+              <article class="lesson-row-item is-${escapeHtml(n.status)}" tabindex="0" role="button" aria-label="打开 ${escapeHtml(n.code)} ${escapeHtml(cleanTitle)}" data-open-note="${escapeHtml(n.id)}">
+                <div class="lr-main">
+                  <div class="lr-top">
+                    <span class="lr-dot ${escapeHtml(n.status)}" aria-hidden="true"></span>
+                    <span class="lr-code mono">${escapeHtml(n.code)}</span>
+                    <h3 class="lr-title"><span class="lr-inline-prefix mono"><span class="lr-dot ${escapeHtml(n.status)}" aria-hidden="true"></span>${escapeHtml(n.code)}</span>${escapeHtml(cleanTitle)}</h3>
                   </div>
-                  <h3 class="lc-title">${escapeHtml(n.title)}</h3>
-                  <p class="lc-intuition">${escapeHtml(stripInlineMd(n.rich?.intuition || ""))}</p>
-                  <div class="lc-badges mono">
-                    ${imgCount ? `<span class="mini-tag sage">原图 ×${imgCount}</span>` : ""}
-                    ${n.labId ? `<span class="mini-tag amber">互动沙箱</span>` : ""}
-                    ${hasDrill ? `<span class="mini-tag rose">无剧透找茬</span>` : ""}
-                    <span class="mini-tag">约 ${readMin} min</span>
+                  ${oneLine ? `<p class="lr-summary">${escapeHtml(oneLine)}</p>` : ""}
+                </div>
+                <div class="lr-right">
+                  <div class="lr-signals mono">
+                    ${n.interviewFreq === "S" ? `<span class="lr-s-flag">S 必考</span>` : ""}
+                    ${n.isMarketGap ? `<span class="lr-gap-flag">2026</span>` : ""}
+                    <span class="status-badge compact ${escapeHtml(n.status)}">${stLabel}</span>
                   </div>
-                  <div class="lc-foot mono">
-                    <span>${escapeHtml(metaSummary || n.rich?.sourceBadge || "IssueLens V3 教材详版")}</span>
-                    <span style="color:var(--cobalt);font-weight:700;">进入分屏精读 →</span>
-                  </div>
-                </article>
-              </div>`;
+                  <span class="lr-attrs mono">${escapeHtml(attrs)}</span>
+                </div>
+              </article>`;
             })
             .join("")}
         </div>
@@ -690,32 +686,30 @@ function renderHandbook(root) {
       </div>
 
       <div id="handbook-tabpanel" role="tabpanel" aria-labelledby="week-tab-${escapeHtml(chap.id)}">
-        <!-- Selected Chapter Editorial Banner -->
-        <div class="chapter-header-card anim-rise">
+        <!-- Compact Chapter Editorial Header (reclaims first fold on both Desktop & Mobile!) -->
+        <div class="chapter-header-card compact-chap-head anim-rise">
           <div class="chapter-header-main">
             ${buildRingSvg(chapPct, partAccent, `${chapPct}%`, `${masteredInChap}/${totalInChap}`)}
             <div style="min-width:0;flex:1;">
-              <span class="eyebrow mono" style="color:${partAccent};">${escapeHtml(part.shortTitle)} · ${escapeHtml(chap.week)} ${chap.dates ? `(${escapeHtml(chap.dates)})` : ""}</span>
-              <h1 style="margin:0 0 10px;font-family:var(--font-serif);font-size:28px;line-height:1.3;">${escapeHtml(cleanChapterTitle(chap.title))}</h1>
-              <p style="margin:0 0 16px;font-size:14px;color:var(--ink-secondary);">
-                全章每篇标配 <strong>痛点故事 + 分步交互动画 + 红绿代码对照 + 3 层连环追问树</strong>；下方卡片高亮该节点额外配备的原图、沙箱与找茬演练。
-              </p>
-              <div style="display:flex;gap:9px;flex-wrap:wrap;">
-                ${(() => {
-                  const nextTarget = allChapNodes.find((n) => n.status !== "mastered") || allChapNodes[0];
-                  return nextTarget
-                    ? `<button type="button" class="btn-solid" style="padding:9px 15px;font-size:13px;" id="chap-start-first" data-next-note="${escapeHtml(nextTarget.id)}">${nextTarget.status === "mastered" ? "复习本章首节" : `继续攻克：${escapeHtml(nextTarget.code)}`} →</button>`
-                    : "";
-                })()}
-                <button type="button" class="btn-outline" style="padding:8.5px 14px;font-size:13px;" id="chap-weekly-pdf">📄 本周复盘 &amp; PDF 提示词</button>
-                <button type="button" class="btn-outline" style="padding:8.5px 14px;font-size:13px;" id="chap-import-new">导入 PDF / MD</button>
-                <button type="button" class="btn-outline" style="padding:8.5px 14px;font-size:13px;" id="chap-add-new">新建卡片</button>
-              </div>
+              <span class="eyebrow mono" style="color:${partAccent};margin-bottom:4px;">${escapeHtml(part.shortTitle)} · <span style="white-space:nowrap;">${escapeHtml(chap.week)}${chap.dates ? ` (${escapeHtml(chap.dates)})` : ""}</span></span>
+              <h1 class="chap-h1">${escapeHtml(cleanChapterTitle(chap.title))}</h1>
             </div>
           </div>
-          <div class="chapter-cover-wrap">
-            <img class="chapter-cover-img chap-cover-paper" src="${escapeHtml(part.cover)}" alt="${escapeHtml(cleanChapterTitle(chap.title))}" />
-            <img class="chapter-cover-img chap-cover-foil" src="${escapeHtml(({ "part-1": "./assets/cover-vol1-foil.jpg", "part-2": "./assets/cover-vol2-foil.jpg", "part-3": "./assets/cover-vol3-foil.jpg", "part-4": "./assets/cover-vol4-foil.jpg" }[part.id]) || "./assets/cover-vol1-foil.jpg")}" alt="${escapeHtml(cleanChapterTitle(chap.title))}" />
+          <div class="chap-head-actions">
+            ${(() => {
+              const nextTarget = allChapNodes.find((n) => n.status !== "mastered") || allChapNodes[0];
+              return nextTarget
+                ? `<button type="button" class="btn-solid chap-primary-cta" id="chap-start-first" data-next-note="${escapeHtml(nextTarget.id)}">${nextTarget.status === "mastered" ? "复习本章首节" : `继续攻克 ${escapeHtml(nextTarget.code)}`} →</button>`
+                : "";
+            })()}
+            <button type="button" class="btn-outline chap-sec-cta" id="chap-weekly-pdf">周复盘 PDF</button>
+            <details class="chap-more-menu">
+              <summary class="btn-outline chap-more-btn" aria-label="更多章节操作">···</summary>
+              <div class="chap-more-pop">
+                <button type="button" id="chap-import-new">导入 PDF / Markdown</button>
+                <button type="button" id="chap-add-new">新建知识点卡片</button>
+              </div>
+            </details>
           </div>
         </div>
 
@@ -767,8 +761,14 @@ function renderHandbook(root) {
     if (nid) actions.openNote(nid);
   });
   root.querySelector("#chap-weekly-pdf")?.addEventListener("click", () => actions.openQuickCapture({ tab: "sync", week: chap.week }));
-  root.querySelector("#chap-import-new")?.addEventListener("click", () => actions.openImportModal({ chapterId: chap.id }));
-  root.querySelector("#chap-add-new")?.addEventListener("click", () => actions.openCreateModal(chap.id));
+  root.querySelector("#chap-import-new")?.addEventListener("click", (e) => {
+    e.currentTarget.closest("details")?.removeAttribute("open");
+    actions.openImportModal({ chapterId: chap.id });
+  });
+  root.querySelector("#chap-add-new")?.addEventListener("click", (e) => {
+    e.currentTarget.closest("details")?.removeAttribute("open");
+    actions.openCreateModal(chap.id);
+  });
 
   const filterBtns = Array.from(root.querySelectorAll("[data-hf]"));
   filterBtns.forEach((btn) => {
@@ -1741,6 +1741,7 @@ function initSearch() {
       const createEl = document.getElementById("create-modal");
       const importEl = document.getElementById("import-modal");
       const mobileEl = document.getElementById("mobile-nav-sheet");
+      const navMoreEl = document.getElementById("nav-more-menu");
       if (lbEl && !lbEl.hidden) {
         lbEl.hidden = true;
         actions._lastFocus?.focus?.();
@@ -1752,6 +1753,9 @@ function initSearch() {
         createEl.hidden = true;
       } else if (importEl && !importEl.hidden) {
         if (!importState.uploading) importEl.hidden = true;
+      } else if (navMoreEl && !navMoreEl.hidden) {
+        navMoreEl.hidden = true;
+        document.getElementById("btn-nav-more")?.setAttribute("aria-expanded", "false");
       } else if (mobileEl && !mobileEl.hidden) {
         closeMobileMenu();
       } else if (acpDrawerCtrl?.isOpen?.()) {
@@ -2058,6 +2062,26 @@ async function boot() {
   });
 
   document.getElementById("btn-sync-now").addEventListener("click", () => actions.syncNow());
+
+  // Compact topnav "+" dropdown menu (keeps topbar calm & uncluttered)
+  const navMoreBtn = document.getElementById("btn-nav-more");
+  const navMoreMenu = document.getElementById("nav-more-menu");
+  const closeNavMore = () => {
+    if (navMoreMenu) navMoreMenu.hidden = true;
+    navMoreBtn?.setAttribute("aria-expanded", "false");
+  };
+  navMoreBtn?.addEventListener("click", (e) => {
+    e.stopPropagation();
+    const opening = navMoreMenu?.hidden;
+    if (navMoreMenu) navMoreMenu.hidden = !opening;
+    navMoreBtn.setAttribute("aria-expanded", opening ? "true" : "false");
+  });
+  navMoreMenu?.addEventListener("click", () => closeNavMore());
+  document.addEventListener("click", (e) => {
+    if (navMoreMenu && !navMoreMenu.hidden && !e.target?.closest?.("#nav-more-wrap")) {
+      closeNavMore();
+    }
+  });
 
   initImportModal();
   initSearch();

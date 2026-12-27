@@ -268,10 +268,10 @@ export function renderStepperSvg(engine, s, ariaLabel = "交互式原理演进�
       const barW = [14, 214, 418, 438][idx];
       const barCol = idx === 0 ? "var(--accent-rose)" : idx === 1 ? "var(--accent-cobalt)" : "var(--accent-sage)";
       const metricLine = [
-        "0% 命中：System 顶部放时间戳 → 10 轮重算 Prefill (75k Token)",
-        "Prefill(计算密集→TTFT) vs Decode(显存带宽→TPOT) + KV Cache",
-        "88% 命中：System+Tools 静态置顶，动态 Query 放尾 → 成本砍半",
-        "4 步治理：外存摘要+Top5+压缩+隔离 → 75k 降至 14k (−81%)",
+        "0% 命中 · 顶部放时间戳，10 轮重算 Prefill (75k Token)",
+        "Prefill 决定 TTFT · Decode 显存带宽决定 TPOT",
+        "88% 命中 · System+Tools 静态置顶，成本直降",
+        "4 步治理 · 外存 + 摘要 + 隔离，75k → 14k (−81%)",
       ][idx];
       return svgShell(`
         ${box(14, 16, 114, 72, "1. 缓存杀手", idx === 0 ? "顶部 ts 击穿!" : "已移至末尾 ✓", idx === 0, idx === 0 ? "var(--accent-rose)" : "var(--accent-sage)", idx > 0)}
@@ -281,21 +281,20 @@ export function renderStepperSvg(engine, s, ariaLabel = "交互式原理演进�
         ${box(286, 16, 118, 72, "3. 静态前缀", "System+Tools 置顶", idx === 2, "var(--accent-violet)", idx > 2)}
         ${arrow(404, 52, 424, 52, idx >= 3)}
         ${box(424, 16, 102, 72, "4. 上下文治理", "外存+截断隔离", idx === 3, "var(--accent-teal)", false)}
-        <rect x="14" y="108" width="512" height="102" rx="12" fill="var(--surface)" stroke="var(--border)" />
-        <text x="28" y="131" font-size="10.2" font-weight="700" fill="${barCol}">PREFIX KV CACHE TELEMETRY · 命中率 ${hitPct}%（缓存按 1 折计费）</text>
-        <rect x="28" y="143" width="484" height="14" rx="7" fill="var(--surface-subtle)" stroke="var(--border)" />
-        <rect x="28" y="143" width="${barW}" height="14" rx="7" fill="${barCol}" />
-        <text x="28" y="177" font-size="9.8" font-weight="700" fill="var(--ink)">${escapeHtml(metricLine)}</text>
-        <text x="28" y="195" font-size="9.2" fill="var(--ink-secondary)">铁律：禁在 System 放时间戳/UUID，禁中途增删 Tool Schema 或篡改旧历史</text>
+        <rect x="14" y="108" width="512" height="98" rx="12" fill="var(--surface)" stroke="var(--border)" />
+        <text x="28" y="134" font-size="11.5" font-weight="700" fill="${barCol}">PREFIX KV CACHE · 命中率 ${hitPct}%（缓存按 1 折计费）</text>
+        <rect x="28" y="148" width="484" height="14" rx="7" fill="var(--surface-subtle)" stroke="var(--border)" />
+        <rect x="28" y="148" width="${barW}" height="14" rx="7" fill="${barCol}" />
+        <text x="28" y="186" font-size="11.5" font-weight="600" fill="var(--ink)">${escapeHtml(metricLine)}</text>
       `, ariaLabel);
     }
 
     case "innodb-2pc": {
       const crashNote = [
-        "Step 1：先写 Undo Log（MVCC/回滚），再改 Buffer Pool 脏页",
-        "Step 2：写 Redo PREPARE（此时宕机无 Binlog → 启动自动回滚）",
-        "Step 3：Binlog fsync（此时宕机 → 凭 XID 完整日志自动补提交）",
-        "Step 4：写 Redo COMMIT → 崩溃安全 + 主从数据 100% 强一致",
+        "先写 Undo Log（MVCC/回滚），再改 Buffer Pool 脏页",
+        "写 Redo PREPARE（无 Binlog 宕机自动回滚）",
+        "Binlog fsync 落盘（宕机凭 XID 自动补提交）",
+        "写 Redo COMMIT → 崩溃安全 + 主从 100% 强一致",
       ][idx];
       return svgShell(`
         ${box(14, 18, 114, 74, "1. Undo+脏页", "Buffer Pool 修改", idx === 0, "var(--accent-amber)", idx > 0)}
@@ -305,23 +304,23 @@ export function renderStepperSvg(engine, s, ariaLabel = "交互式原理演进�
         ${box(282, 18, 118, 74, "3. Binlog 落盘", "fsync + XID 归档", idx === 2, "var(--accent-violet)", idx > 2)}
         ${arrow(400, 55, 420, 55, idx >= 3)}
         ${box(420, 18, 106, 74, "4. Redo 提交", "2PC COMMIT 完成", idx === 3, "var(--accent-sage)", false)}
-        <rect x="14" y="112" width="512" height="96" rx="12" fill="var(--surface)" stroke="var(--border)" />
-        <text x="28" y="136" font-size="10.2" font-weight="700" fill="var(--accent-cobalt)">MYSQL INNODB 2PC · 崩溃恢复裁决轴（XID 关联）</text>
-        <line x1="28" y1="158" x2="510" y2="158" stroke="var(--border-strong)" stroke-width="2" />
-        <circle cx="90" cy="158" r="6" fill="${idx >= 0 ? "var(--accent-amber)" : "var(--border)"}" />
-        <circle cx="220" cy="158" r="6" fill="${idx >= 1 ? "var(--accent-cobalt)" : "var(--border)"}" />
-        <circle cx="355" cy="158" r="6" fill="${idx >= 2 ? "var(--accent-violet)" : "var(--border)"}" />
-        <circle cx="480" cy="158" r="6" fill="${idx >= 3 ? "var(--accent-sage)" : "var(--border)"}" />
-        <text x="28" y="186" font-size="9.8" font-weight="700" fill="var(--ink)">${escapeHtml(crashNote)}</text>
+        <rect x="14" y="112" width="512" height="94" rx="12" fill="var(--surface)" stroke="var(--border)" />
+        <text x="28" y="138" font-size="11.5" font-weight="700" fill="var(--accent-cobalt)">MYSQL INNODB 2PC · 崩溃恢复裁决轴 (XID)</text>
+        <line x1="28" y1="160" x2="510" y2="160" stroke="var(--border-strong)" stroke-width="2" />
+        <circle cx="90" cy="160" r="6" fill="${idx >= 0 ? "var(--accent-amber)" : "var(--border)"}" />
+        <circle cx="220" cy="160" r="6" fill="${idx >= 1 ? "var(--accent-cobalt)" : "var(--border)"}" />
+        <circle cx="355" cy="160" r="6" fill="${idx >= 2 ? "var(--accent-violet)" : "var(--border)"}" />
+        <circle cx="480" cy="160" r="6" fill="${idx >= 3 ? "var(--accent-sage)" : "var(--border)"}" />
+        <text x="28" y="189" font-size="11.5" font-weight="600" fill="var(--ink)">${escapeHtml(crashNote)}</text>
       `, ariaLabel);
     }
 
     case "next-key-lock": {
       const lockNote = [
-        "普通 SELECT 走快照读（ReadView MVCC，不加锁），读写不阻塞",
-        "FOR UPDATE 当前读：加 Next-Key Lock 锁住 (5, 15] 与间隙",
-        "并发 INSERT id=12 命中间隙锁阻塞 → 杜绝 RR 当前读幻读",
-        "陷阱：先快照读再 UPDATE 新行改写 trx_id 会见幻影 → 入口加锁",
+        "普通 SELECT 走快照读（ReadView MVCC，不加锁）",
+        "FOR UPDATE 当前读加 Next-Key Lock 锁住 (5, 15]",
+        "并发 INSERT id=12 被间隙锁阻塞，杜绝当前读幻读",
+        "避坑：禁先快照读再 UPDATE，改用入口加锁 / Upsert",
       ][idx];
       return svgShell(`
         ${box(14, 18, 104, 68, "id = 5", "已有索引记录", false, "var(--accent-teal)", idx > 0)}
@@ -331,21 +330,19 @@ export function renderStepperSvg(engine, s, ariaLabel = "交互式原理演进�
         ${arrow(118, 52, 138, 52, idx >= 1)}
         ${arrow(256, 52, 276, 52, idx >= 2)}
         ${arrow(394, 52, 414, 52, idx >= 3)}
-        <rect x="14" y="108" width="512" height="100" rx="12" fill="var(--surface)" stroke="var(--border)" />
-        <text x="28" y="132" font-size="10.2" font-weight="700" fill="${idx === 2 ? "var(--accent-rose)" : "var(--accent-cobalt)"}">INNODB RR LOCKING · 快照读 ReadView vs 当前读 Next-Key Lock</text>
-        <text x="28" y="160" font-size="9.8" font-weight="700" fill="var(--ink)">${escapeHtml(lockNote)}</text>
-        <text x="28" y="184" font-size="9.2" fill="var(--ink-secondary)">死锁排查：双事务各占 Gap 锁再互插同区间 → SHOW ENGINE INNODB STATUS</text>
+        <rect x="14" y="108" width="512" height="96" rx="12" fill="var(--surface)" stroke="var(--border)" />
+        <text x="28" y="136" font-size="11.5" font-weight="700" fill="${idx === 2 ? "var(--accent-rose)" : "var(--accent-cobalt)"}">INNODB RR · 快照读 ReadView vs 当前读 Next-Key Lock</text>
+        <text x="28" y="172" font-size="11.5" font-weight="600" fill="var(--ink)">${escapeHtml(lockNote)}</text>
       `, ariaLabel);
     }
 
     case "agent": {
-      // Exact proportional consumed width over 476px track (0 -> 1350 -> 2180 -> 2460 / 4000 Tokens)
       const budgetBarW = [16, 161, 259, 293][idx];
       const budgetTxt = [
-        "Token 消耗: 0 / 4,000 (0%) · Step 1/4 纯确定性粗排 38ms",
-        "Token 消耗: 1,350 / 4,000 (34%) · Step 2/4 只读 MCP 核对",
-        "Token 消耗: 2,180 / 4,000 (55%) · Step 3/4 SQL 引用门禁校验",
-        "Token 消耗: 2,460 / 4,000 (62%) · DONE 剩余 38% 余量 (0 幻觉)",
+        "0 / 4,000 (0%) · Step 1 纯确定性四路粗排 38ms",
+        "1,350 / 4,000 (34%) · Step 2 只读 MCP 核对",
+        "2,180 / 4,000 (55%) · Step 3 SQL 引用门禁校验",
+        "2,460 / 4,000 (62%) · DONE 剩余 38% 余量 (0 幻觉)",
       ][idx];
       return svgShell(`
         ${box(16, 18, 110, 74, "1. RETRIEVE", "确定性四路粗排", idx === 0, "var(--accent-teal)", idx > 0)}
@@ -355,12 +352,11 @@ export function renderStepperSvg(engine, s, ariaLabel = "交互式原理演进�
         ${box(288, 18, 114, 74, "3. 引用门禁", "SQL 核验零幻觉", idx === 2, "var(--accent-rose)", idx > 2)}
         ${arrow(402, 55, 426, 55, idx >= 3)}
         ${box(426, 18, 100, 74, "4. 审计/降级", "Trace + 兜底", idx === 3, "var(--accent-sage)", false)}
-        <rect x="16" y="114" width="508" height="96" rx="12" fill="var(--surface)" stroke="var(--border)" />
-        <text x="32" y="138" font-size="10.5" font-weight="700" fill="var(--accent-violet)">HARD BUDGET TELEMETRY · 已消耗 Token / 硬预算上限 4,000</text>
-        <rect x="32" y="150" width="476" height="14" rx="7" fill="var(--surface-subtle)" stroke="var(--border)" />
-        <rect x="32" y="150" width="${budgetBarW}" height="14" rx="7" fill="${idx === 3 ? "var(--accent-sage)" : "var(--accent-cobalt)"}" />
-        <text x="32" y="185" font-size="10.5" font-weight="700" fill="var(--ink)">${escapeHtml(budgetTxt)}</text>
-        <text x="32" y="201" font-size="9.5" fill="var(--ink-secondary)">超步数 / 超时 / 门禁拦截 → 立即退回无 LLM 混合检索基线，绝不编造</text>
+        <rect x="16" y="112" width="508" height="94" rx="12" fill="var(--surface)" stroke="var(--border)" />
+        <text x="32" y="138" font-size="11.5" font-weight="700" fill="var(--accent-violet)">HARD BUDGET · 已消耗 Token / 上限 4,000</text>
+        <rect x="32" y="152" width="476" height="14" rx="7" fill="var(--surface-subtle)" stroke="var(--border)" />
+        <rect x="32" y="152" width="${budgetBarW}" height="14" rx="7" fill="${idx === 3 ? "var(--accent-sage)" : "var(--accent-cobalt)"}" />
+        <text x="32" y="188" font-size="11.5" font-weight="600" fill="var(--ink)">${escapeHtml(budgetTxt)}</text>
       `, ariaLabel);
     }
 
@@ -415,13 +411,14 @@ export function renderStepperSvg(engine, s, ariaLabel = "交互式原理演进�
  * Mount a full interactive 4-step Visual Stepper inside `host`.
  * Returns a controller `{ setStep, stop }` for external sync if needed.
  */
-export function mountStepperWidget(host, stepperData) {
+export function mountStepperWidget(host, stepperData, options = {}) {
   if (!host || !stepperData || !Array.isArray(stepperData.steps) || stepperData.steps.length === 0) {
-    return { setStep: () => {}, stop: () => {} };
+    return { setStep: () => {}, stop: () => {}, setCompact: () => {} };
   }
 
   const steps = stepperData.steps;
   const engine = stepperData.engine || "rrf";
+  let compact = Boolean(options.compactStage);
   let cur = 0;
   let timer = null;
 
@@ -450,15 +447,21 @@ export function mountStepperWidget(host, stepperData) {
 
     const step = steps[cur] || steps[0];
     const svgAria = `${stepperData.title || "原理步进"} — Step ${cur + 1}/${steps.length}: ${step.label || ""}`;
+    // In compact left split-stage: eliminate duplicate H1/subtitle/Step-1 story wall — keep pure visual focus!
+    const compactLabel = String(step.label || `Step ${cur + 1}`).replace(/^Step\s*\d+\s*[·:：]\s*/i, "");
     host.innerHTML = `
-      <div class="stepper-card">
-        <div class="stepper-head">
-          <div style="min-width:0;">
-            <div class="stepper-title">${escapeHtml(stepperData.title || "分步原理交互演进")}</div>
-            ${stepperData.subtitle ? `<div class="stepper-sub">${escapeHtml(stepperData.subtitle)}</div>` : ""}
-          </div>
-          <button type="button" class="stepper-play-btn mono" data-st-play aria-pressed="${timer ? "true" : "false"}">${timer ? "⏸ 暂停" : "▶ 自动演进"}</button>
-        </div>
+      <div class="stepper-card ${compact ? "is-compact-stage" : ""}">
+        ${
+          compact
+            ? ""
+            : `<div class="stepper-head">
+                <div style="min-width:0;">
+                  <div class="stepper-title">${escapeHtml(stepperData.title || "分步原理交互演进")}</div>
+                  ${stepperData.subtitle ? `<div class="stepper-sub">${escapeHtml(stepperData.subtitle)}</div>` : ""}
+                </div>
+                <button type="button" class="stepper-play-btn mono" data-st-play aria-pressed="${timer ? "true" : "false"}">${timer ? "⏸ 暂停" : "▶ 自动演进"}</button>
+              </div>`
+        }
 
         <div class="stepper-pills" role="tablist" aria-label="原理步骤切换">
           ${steps
@@ -476,18 +479,25 @@ export function mountStepperWidget(host, stepperData) {
           ${renderStepperSvg(engine, cur, svgAria)}
         </div>
 
-        <div class="stepper-caption-card" ${isManual ? 'aria-live="polite"' : ""}>
-          <div class="stepper-cap-top">
-            <strong class="stepper-cap-label">${escapeHtml(step.label || `Step ${cur + 1}`)}</strong>
-            ${step.metric ? `<span class="stepper-metric mono">${escapeHtml(step.metric)}</span>` : ""}
-          </div>
-          <p class="stepper-cap-text">${fmtStepperCaption(step.caption || "")}</p>
-        </div>
+        ${
+          compact
+            ? `<div class="stepper-compact-foot" ${isManual ? 'aria-live="polite"' : ""}>
+                 <strong class="stepper-cap-label">${escapeHtml(compactLabel)}</strong>
+                 <button type="button" class="stepper-play-btn mono" data-st-play aria-pressed="${timer ? "true" : "false"}">${timer ? "⏸ 暂停" : "▶ 演进"}</button>
+               </div>`
+            : `<div class="stepper-caption-card" ${isManual ? 'aria-live="polite"' : ""}>
+                 <div class="stepper-cap-top">
+                   <strong class="stepper-cap-label">${escapeHtml(step.label || `Step ${cur + 1}`)}</strong>
+                   ${step.metric ? `<span class="stepper-metric mono">${escapeHtml(step.metric)}</span>` : ""}
+                 </div>
+                 <p class="stepper-cap-text">${fmtStepperCaption(step.caption || "")}</p>
+               </div>`
+        }
 
         <div class="stepper-controls">
           <button type="button" class="stepper-nav-btn" data-st-prev ${cur === 0 ? "disabled" : ""}>← 上一步</button>
-          <span class="mono stepper-counter">STEP ${cur + 1} / ${steps.length}</span>
-          <button type="button" class="stepper-nav-btn primary" data-st-next>${cur === steps.length - 1 ? "重播 Step 1 ↺" : "下一步 →"}</button>
+          <span class="mono stepper-counter">${cur + 1} / ${steps.length}</span>
+          <button type="button" class="stepper-nav-btn primary" data-st-next>${cur === steps.length - 1 ? "重播 ↺" : "下一步 →"}</button>
         </div>
       </div>
     `;
@@ -562,6 +572,13 @@ export function mountStepperWidget(host, stepperData) {
       if (next !== cur) {
         stopPlay();
         cur = next;
+        render();
+      }
+    },
+    setCompact(flag) {
+      const next = Boolean(flag);
+      if (next !== compact) {
+        compact = next;
         render();
       }
     },
