@@ -2,6 +2,12 @@
 .gitignore
 .dockerignore
 .env
+.env*
+.venv/
+venv/
+.cache/
+.firebaserc
+Dockerfile
 __pycache__/
 *.pyc
 *.pyo

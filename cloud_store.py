@@ -73,11 +73,12 @@ def _get_access_token() -> str:
 
 def _doc_url() -> str:
     project = _get_project_id()
+    database = os.environ.get("ISSUELENS_FIRESTORE_DATABASE", "(default)").strip() or "(default)"
     collection = os.environ.get("ISSUELENS_FIRESTORE_COLLECTION", "issuelens_state").strip() or "issuelens_state"
     doc_id = os.environ.get("ISSUELENS_FIRESTORE_DOC", "primary").strip() or "primary"
     return (
         f"https://firestore.googleapis.com/v1/projects/{project}"
-        f"/databases/(default)/documents/{collection}/{doc_id}"
+        f"/databases/{database}/documents/{collection}/{doc_id}"
     )
 
 
