@@ -26,25 +26,25 @@
 
       <nav class="topnav-tabs" id="topnav-tabs" aria-label="主导航">
         <span class="nav-sliding-pill" id="nav-sliding-pill" aria-hidden="true"></span>
-        <button type="button" class="nav-tab active" data-view="home">书阁</button>
-        <button type="button" class="nav-tab" data-view="handbook">目录 <span class="nav-cnt mono" id="nav-cnt-nodes">--</span></button>
-        <button type="button" class="nav-tab" data-view="mock">面试官 <span class="nav-badge-dot" id="nav-weak-dot" data-weak-dot hidden></span></button>
-        <button type="button" class="nav-tab" data-view="labs">实验室</button>
-        <button type="button" class="nav-tab" data-view="library">原稿 <span class="nav-cnt mono" id="nav-cnt-docs">--</span></button>
-        <button type="button" class="nav-tab" data-view="hot100">Hot 100</button>
+        <button type="button" class="nav-tab active" data-view="home" title="今天学什么、复习提醒与四卷进度">今日</button>
+        <button type="button" class="nav-tab" data-view="handbook" title="按 W01–W12 周次浏览全部精讲课程">课程 <span class="nav-cnt mono" id="nav-cnt-nodes">--</span></button>
+        <button type="button" class="nav-tab" data-view="hot100" title="Hot 100 高频算法打卡与盲敲清单">刷题</button>
+        <button type="button" class="nav-tab" data-view="mock" title="3 分钟开口模拟面试与 8 道项目压测">模拟面试 <span class="nav-badge-dot" id="nav-weak-dot" data-weak-dot hidden></span></button>
+        <button type="button" class="nav-tab" data-view="labs" title="亲手调参看懂 MVCC、RRF、Asyncio、LRU 与全栈流量">演练台</button>
+        <button type="button" class="nav-tab" data-view="library" title="查看导入的 PDF 教材与原始讲义">资料库 <span class="nav-cnt mono" id="nav-cnt-docs">--</span></button>
       </nav>
 
       <div class="topnav-actions">
-        <button type="button" class="nav-icon-btn mono" id="btn-open-search" title="全局快速跳转 (⌘K)" aria-label="全局快速跳转">
+        <button type="button" class="nav-icon-btn mono" id="btn-open-search" title="搜索任意知识点、算法或讲义 (⌘K)" aria-label="全局快速跳转">
           <svg class="ui-ico" viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/></svg>
           <kbd>⌘K</kbd>
         </button>
         <button type="button" class="nav-icon-btn mono" id="btn-open-acp" title="直连本机官方反重力 (agy acp) 实时追问与答疑（仅本机 localhost）" hidden>
           <span>✦ 问反重力</span>
         </button>
-        <button type="button" class="nav-cta-btn calm-nav-cta" id="btn-open-capture" title="反重力对话一键速记入库、周复盘 PDF 提示词与可选 AI 设置 (⌘J)">
+        <button type="button" class="nav-cta-btn calm-nav-cta" id="btn-open-capture" title="把反重力聊天存成笔记、复制每周 PDF 复盘提示词或退出登录 (⌘J)">
           <svg class="ui-ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 20h9M16.5 3.5a2.12 2.12 0 013 3L7 19l-4 1 1-4L16.5 3.5z"/></svg>
-          <span>速记</span>
+          <span>记笔记</span>
         </button>
         <div class="nav-more-wrap" id="nav-more-wrap">
           <button type="button" class="nav-icon-btn" id="btn-nav-more" title="导入资料、新建卡片与同步原稿" aria-label="更多资料操作" aria-expanded="false" aria-haspopup="menu">
@@ -80,17 +80,17 @@
   <div class="mobile-nav-backdrop" id="mobile-nav-backdrop" hidden></div>
   <div class="mobile-nav-sheet" id="mobile-nav-sheet" role="dialog" aria-label="移动端导航" hidden>
     <div class="mobile-nav-grid" id="mobile-nav-links">
-      <button type="button" class="nav-tab" data-view="home">实体书阁</button>
-      <button type="button" class="nav-tab" data-view="handbook">知识目录</button>
+      <button type="button" class="nav-tab" data-view="home">今日学习</button>
+      <button type="button" class="nav-tab" data-view="handbook">全部课程</button>
+      <button type="button" class="nav-tab" data-view="hot100">算法刷题</button>
       <button type="button" class="nav-tab" data-view="mock">模拟面试 <span class="nav-badge-dot" data-weak-dot hidden></span></button>
-      <button type="button" class="nav-tab" data-view="labs">实验室</button>
-      <button type="button" class="nav-tab" data-view="library">原稿 PDF</button>
-      <button type="button" class="nav-tab" data-view="hot100">Hot 100</button>
+      <button type="button" class="nav-tab" data-view="labs">互动演练台</button>
+      <button type="button" class="nav-tab" data-view="library">原稿资料库</button>
     </div>
     <div class="mobile-nav-actions">
-      <button type="button" class="mobile-act-btn primary" data-mobile-action="capture">⚡ 速记入库</button>
-      <button type="button" class="mobile-act-btn" data-mobile-action="import">导入 PDF</button>
-      <button type="button" class="mobile-act-btn" data-mobile-action="sync">同步原稿</button>
+      <button type="button" class="mobile-act-btn primary" data-mobile-action="capture">✎ 记笔记 / 周复盘</button>
+      <button type="button" class="mobile-act-btn" data-mobile-action="import">导入资料</button>
+      <button type="button" class="mobile-act-btn" data-mobile-action="sync">同步云端</button>
     </div>
   </div>
 
@@ -262,16 +262,16 @@
     <div class="modal-sheet capture-sheet" role="dialog" aria-modal="true" aria-label="反重力对话速记入库与联动设置">
       <div class="modal-top">
         <div>
-          <span class="eyebrow mono">ZERO-FRICTION KNOWLEDGE INBOX · ⌘J</span>
-          <h3>反重力对话速记 · 联动与设置</h3>
+          <span class="eyebrow mono">STUDY NOTE ASSISTANT · ⌘J</span>
+          <h3>记笔记 · 周复盘 PDF 与设置</h3>
         </div>
         <button type="button" class="btn-close-x" id="btn-close-capture" aria-label="关闭">×</button>
       </div>
 
-      <div class="cap-tabs" role="tablist" aria-label="速记与联动功能切换">
-        <button type="button" role="tab" aria-selected="true" class="cap-tab-btn active" data-cap-tab="capture">⚡ 粘贴聊天入库</button>
-        <button type="button" role="tab" aria-selected="false" class="cap-tab-btn" data-cap-tab="sync">📄 周复盘 · PDF 提示词与同步</button>
-        <button type="button" role="tab" aria-selected="false" class="cap-tab-btn" data-cap-tab="settings">⚙ 可选 AI 面试官设置</button>
+      <div class="cap-tabs" role="tablist" aria-label="笔记助手功能切换">
+        <button type="button" role="tab" aria-selected="true" class="cap-tab-btn active" data-cap-tab="capture">✎ 存聊天笔记</button>
+        <button type="button" role="tab" aria-selected="false" class="cap-tab-btn" data-cap-tab="sync">📄 每周复盘 PDF &amp; 同步</button>
+        <button type="button" role="tab" aria-selected="false" class="cap-tab-btn" data-cap-tab="settings">⚙ AI 与账号设置</button>
       </div>
 
       <div class="cap-body-scroll">
@@ -370,9 +370,9 @@
           </div>
 
           <div class="cap-guide-card">
-            <div class="mono" style="font-size:10.5px;color:var(--amber);font-weight:700;margin-bottom:5px;">MULTI-DEVICE &amp; FREE HOSTING · 多端访问与免费部署</div>
+            <div class="mono" style="font-size:10.5px;color:var(--sage);font-weight:700;margin-bottom:5px;">CLOUD LIVE · 云端多端自动同步</div>
             <p style="margin:0;font-size:12.8px;color:var(--ink-secondary);line-height:1.7;">
-              本机装 <strong>Tailscale</strong>（内网零延迟）或 <strong>Cloudflare Tunnel</strong>（免费公网 HTTPS + 已内置密码锁），手机平板立即可用；也已备齐 <code>Dockerfile</code>、<code>scripts/bundle_for_cloud.py</code> 与 <code>Caddyfile</code>，可免费部署到 Hugging Face Spaces Docker 或任意 2C2G 云服务器。
+              你的研习手账已运行在 Google Cloud Run 永久站（<code>issuelens-study.cloud.run</code>）并接入 Cloud Firestore 持久化存储：手机、平板、电脑浏览器随时打开同步学习进度，反重力里用 <code>issuelens-sync</code> 写入的复盘与笔记也会秒级同步到云端，无需启动本地服务。
             </p>
           </div>
         </div>

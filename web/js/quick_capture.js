@@ -222,8 +222,8 @@ export function renderDailyFocusHtml(appData) {
             <button type="button" class="${pace === "light" ? "active" : ""}" data-df-pace="light" aria-pressed="${pace === "light" ? "true" : "false"}">轻量 30min</button>
             <button type="button" class="${pace === "full" ? "active" : ""}" data-df-pace="full" aria-pressed="${pace === "full" ? "true" : "false"}">完整 2.5h</button>
           </div>
-          <span>S 级 <strong style="color:var(--sage);">${sMastered}/${sTotal}</strong></span>
-          <button type="button" class="pill-action" id="df-open-capture">速记 (⌘J)</button>
+          <span>S 级必考 <strong style="color:var(--sage);">${sMastered}/${sTotal}</strong></span>
+          <button type="button" class="pill-action" id="df-open-capture">记笔记 (⌘J)</button>
         </div>
       </div>
 
@@ -315,17 +315,23 @@ export function buildFeynmanKidTutorPrompt(node, opts = {}) {
 export function buildAntigravityGrillPrompt(node, opts = {}) {
   const rich = node?.rich || {};
   const freq = node?.interviewFreq || "A";
+  const secTopics = (rich.deepSections || [])
+    .map((s) => String(s?.title || "").replace(/^[①②③④⑤⑥⑦⑧\d.\s]+/, "").trim())
+    .filter(Boolean)
+    .slice(0, 4)
+    .join(" / ");
   const kps = (rich.interviewTree || [])
     .flatMap((t) => t.keyPoints || [])
     .slice(0, 6)
     .join(" / ");
   const closingStep = opts.acpReadOnly
-    ? `3. 3 轮结束后按 0–100 分打分，并用简洁结构化 Markdown 总结我的核心盲区与补充避坑点（注意：当前为只读纯聊天拷打模式，请勿调用文件或命令工具，我会直接点底部按钮一键沉淀回节点 ${node.id}）。`
-    : `3. 3 轮结束后按 0–100 分打分，如果发现我的知识盲区或补充案例，请直接用 issuelens-sync 技能以 mode="append" 追加保存到节点 ${node.id} 中！`;
+    ? `4. **< 70 分自动大白话补课（核心铁律）**：3 轮结束后按 0–100 分打分。只要总分 **< 70 分**（或任一轮出现核心概念模糊），绝不只列扣分点就结束！请**当场自动切回「12 岁零基础费曼私教」**，把每一个我答错/没答透的概念用「0 黑话生活类比 + 3 行小例子 + 我刚才为什么容易想错」讲透，并用简洁结构化 Markdown 总结（当前为只读纯聊天模式，请勿调用文件或命令工具，我会点底部按钮一键沉淀回节点 ${node.id}）。`
+    : `4. **< 70 分自动大白话补课 + 同步入库（核心铁律）**：3 轮结束后按 0–100 分打分。只要总分 **< 70 分**（或任一轮答偏），绝不只列冷冰冰的扣分清单！请**立刻自动切回「12 岁零基础费曼私教」**，把每一个我答错/漏掉的概念用「0 黑话生活类比 + 3 行小例子 + 为什么容易想错」彻底讲透，并调用 \`issuelens-sync\` 技能以 \`mode="append"\` 把这份**通俗补课讲解 + 正反代码对照 + 3 道复测 Q&A** 同步写回节点 \`${node.id}\`（自动排入 48h 间隔复习）！`;
   return [
     `请你扮演字节跳动/腾讯 2026 届「后端 + AI Agent 应用实习」一面/二面面试官，针对知识点【${node.week} ${node.code} ${node.title}】（${freq} 级考频）对我做严格的 3 轮递进拷打：`,
-    `1. 每次只问 1 题，等我作答后再挑刺并追问下一层（不要一次性剧透答案！）；`,
-    `2. 重点考核底层机制、并发/故障边界以及与我 IssueLens 项目的结合（参考采分方向：${kps || "底层原理 / 生产排坑 / 量化权衡"}）；`,
+    `1. **考教一致 & 逐轮推进**：严格围绕本节核心模块（${secTopics || node.title}）与采分方向（${kps || "底层原理 / 生产排坑 / 量化权衡"}）出题；每次只问 1 题，等我作答后再挑刺并追问下一层，不一次性剧透答案；`,
+    `2. **由浅入深**：第 1 轮考直觉与核心机制，第 2 轮考线上踩坑与边界，第 3 轮结合 IssueLens 项目追问生产方案；`,
+    `3. 如果我在某一轮卡住说“没学透/不确定”，先给一个 1 句话生活小提示引导我想，而不是直接甩一堆术语；`,
     closingStep,
     `现在请出第 1 题。`,
   ].join("\n");
@@ -333,8 +339,8 @@ export function buildAntigravityGrillPrompt(node, opts = {}) {
 
 export function buildAntigravityMockGradePrompt(q, draft, opts = {}) {
   const closingLine = opts.acpReadOnly
-    ? `请指出我漏掉的核心采分点或逻辑漏洞，给出 0–100 分，再顺着我的薄弱处追问 1 道二面深挖题（当前为只读纯聊天批改模式，请勿调用文件或命令工具，我会点底部按钮一键沉淀避坑点）。`
-    : `请指出我漏掉的核心采分点或逻辑漏洞，给出 0–100 分，再顺着我的薄弱处追问 1 道二面深挖题；如果总结出新避坑点，可直接调用 issuelens-sync 技能追加到节点 ${q.nodeId}！`;
+    ? `请指出我漏掉的核心采分点或逻辑漏洞并给出 0–100 分；**若得分 < 70，请顺手用 12 岁大白话生活类比把漏掉的点当场讲懂**，再追问 1 道二面深挖题（当前为只读纯聊天模式，请勿调用文件或命令工具，我会点底部按钮一键沉淀）。`
+    : `请指出我漏掉的核心采分点或逻辑漏洞并给出 0–100 分；**若得分 < 70，请自动用 12 岁大白话生活类比 + 3 行小例子把漏掉的概念当场讲透**，再追问 1 道二面深挖题，并用 \`issuelens-sync\` 技能把补课要点追加到节点 \`${q.nodeId}\`！`;
   return [
     `请你扮演字节跳动/腾讯资深「后端 + AI Agent 实习」面试官，严格批改下面这道模拟面试题的我的口述草稿：`,
     `【原题】${q.prompt}`,

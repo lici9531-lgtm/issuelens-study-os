@@ -1126,6 +1126,12 @@ def infer_interview_freq(node: dict[str, Any]) -> str:
 
 
 def get_market_gap_nodes() -> list[dict[str, Any]]:
-    """Return fresh copies of the 16 real-interview blindspot nodes."""
+    """Return fresh copies of the 16 real-interview blindspot nodes (with V11 master upgrades)."""
     import copy
-    return copy.deepcopy(MARKET_GAP_NODES)
+    from knowledge_textbook_v11 import apply_v11_master_textbook
+
+    out = copy.deepcopy(MARKET_GAP_NODES)
+    for n in out:
+        if isinstance(n.get("rich"), dict):
+            n["rich"] = apply_v11_master_textbook(n, n["rich"])
+    return out

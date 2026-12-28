@@ -189,11 +189,11 @@ export function renderStudyNote(container, node, allNodes, actions) {
   const hasDeepContent = deepSections.length > 0 || Boolean(rich.comparison && Array.isArray(rich.comparison.headers) && Array.isArray(rich.comparison.rows));
   const hasCodePhase = Boolean(codeDiff || rich.codeExample || explainLines.length > 0 || blindDrill || node.labId);
 
-  // Unified 3-Phase Reading Tabs (Desktop + Mobile — restores mobile navigation & cuts scroll depth ~66%!)
+  // Unified 3-Phase Reading Tabs (Numbered 1-2-3 so the learning order is unmistakable!)
   const phaseTabs = [
-    { id: "core", label: "原理精读" },
-    ...(hasCodePhase ? [{ id: "code", label: "代码排障" }] : []),
-    { id: "interview", label: "面试通关" },
+    { id: "core", label: "① 先看懂原理" },
+    ...(hasCodePhase ? [{ id: "code", label: "② 看代码避坑" }] : []),
+    { id: "interview", label: hasCodePhase ? "③ 面试验收 & 笔记" : "② 面试验收 & 笔记" },
   ];
   let activePhase = "core"; // core | code | interview | all
 
@@ -237,7 +237,7 @@ export function renderStudyNote(container, node, allNodes, actions) {
     <!-- Non-Sticky Calm Top Bar (scrolls away cleanly so only Topnav + Phase Tab stay sticky = 106px!) -->
     <div class="note-sticky-bar is-nonsticky">
       <div class="note-sticky-left">
-        <button type="button" class="note-back-btn" id="btn-note-back">← 目录</button>
+        <button type="button" class="note-back-btn" id="btn-note-back">← 课程</button>
         <span class="note-crumb mono" title="${escapeHtml(`${node.week} · ${cleanChap} · ${node.code}`)}">${escapeHtml(node.week)} · ${escapeHtml(cleanChap)}</span>
       </div>
 
@@ -429,14 +429,13 @@ export function renderStudyNote(container, node, allNodes, actions) {
             <!-- Inline Stepper Slot (Focus Mode or <= 1100px mobile) -->
             ${stepper ? `<div class="inline-stepper-wrap" id="inline-stepper-slot"></div>` : ""}
 
-            <!-- Inline HD Figures -->
+            <!-- Inline HD Figures (shown in Focus Mode / Mobile; hidden in Desktop Split Mode to prevent duplicating Left Stage!) -->
             ${
               hasRealImgs
                 ? `
-              <section class="note-section" id="sec-diagrams" data-stage-cue="media">
+              <section class="note-section inline-diagrams-only" id="sec-diagrams" data-stage-cue="media">
                 <div class="sec-h2-row">
                   <h2 class="note-h2">高清原理图解</h2>
-                  <button type="button" class="stage-cue-btn mono" data-pin-stage="media">左侧放大 ↗</button>
                 </div>
                 ${realImgs
                   .map(
@@ -466,8 +465,9 @@ export function renderStudyNote(container, node, allNodes, actions) {
                 ? `<section class="note-section" id="sec-deep" data-stage-cue="${pickCue("stepper")}">
                     <div class="sec-h2-row">
                       <h2 class="note-h2">核心原理拆解</h2>
-                      ${hasStepper ? `<button type="button" class="stage-cue-btn mono" data-pin-stage="stepper">联动动画 ↗</button>` : ""}
+                      ${hasStepper ? `<button type="button" class="stage-cue-btn mono" data-pin-stage="stepper">看左侧动画 ↗</button>` : ""}
                     </div>
+                    <p class="note-sec-hint">按「生活直觉 → 底层机制 → 高频坑点 → 项目落地」循序讲透，本节下方所有面试追问都能在这里找到答案。</p>
                     ${
                       deepSections.length > 0
                         ? `<div class="keypoints-stack deboxed-stream">
@@ -554,10 +554,22 @@ export function renderStudyNote(container, node, allNodes, actions) {
                 : ""
             }
 
+            <!-- Clear 2-Step AI Coach Duo: Learn First (12yo), Then Grill (<70 Auto-Remediate!) -->
+            <div class="note-ai-duo-bar">
+              <div class="note-ai-duo-copy">
+                <strong>读完原理还觉得有点绕？先找 AI 私教讲懂，懂了再去拷打验收：</strong>
+                <span>3 轮拷打若低于 70 分，AI 会自动切回 12 岁大白话把答错的点讲透并同步到本节笔记。</span>
+              </div>
+              <div class="note-ai-duo-btns">
+                <button type="button" class="pill-action" id="btn-note-tutor-inline">🎓 没看懂 · 复制 12 岁私教 Prompt</button>
+                <button type="button" class="pill-action" id="btn-note-grill-inline-core">⚔️ 看懂了 · 复制 3 轮拷打 Prompt</button>
+              </div>
+            </div>
+
             ${
               hasCodePhase
-                ? `<div class="phase-next-bar"><button type="button" class="btn-outline" data-goto-phase="code">下一步：看红绿代码与排障 →</button></div>`
-                : `<div class="phase-next-bar"><button type="button" class="btn-outline" data-goto-phase="interview">下一步：3 层面试追问通关 →</button></div>`
+                ? `<div class="phase-next-bar"><button type="button" class="btn-outline" data-goto-phase="code">下一步：② 看红绿代码与排障 →</button></div>`
+                : `<div class="phase-next-bar"><button type="button" class="btn-outline" data-goto-phase="interview">下一步：面试验收与记笔记 →</button></div>`
             }
           </article>
         </div>
@@ -572,6 +584,7 @@ export function renderStudyNote(container, node, allNodes, actions) {
                   ? `
                 <section class="note-section" id="sec-diff">
                   <h2 class="note-h2">红绿代码对照 · 翻车 vs 生产级</h2>
+                  <p class="note-sec-hint">左边是新手和线上最容易踩坑的反面写法，右边是直接可以照抄进项目的生产级正确写法。</p>
                   <div class="diff-shell">
                     <div class="diff-shell-title">${escapeHtml(codeDiff.title || "反面写法 vs 生产级正确写法")}</div>
                     <div class="diff-grid-2">
@@ -659,6 +672,7 @@ export function renderStudyNote(container, node, allNodes, actions) {
                   ? `
                 <section class="note-section" id="sec-drill">
                   <h2 class="note-h2">给 AI 找茬 · 无剧透盲测</h2>
+                  <p class="note-sec-hint">先自己盯 30 秒找隐藏 Bug，再点开提示和答案——自己抓过一次虫，面试绝不会再犯。</p>
                   <div class="drill-card">
                     <div class="drill-head">
                       <span class="drill-badge mono">BLIND REVIEW</span>
@@ -702,7 +716,7 @@ export function renderStudyNote(container, node, allNodes, actions) {
                   : ""
               }
 
-              <div class="phase-next-bar"><button type="button" class="btn-outline" data-goto-phase="interview">下一步：3 层面试追问通关 →</button></div>
+              <div class="phase-next-bar"><button type="button" class="btn-outline" data-goto-phase="interview">下一步：③ 面试验收与记笔记 →</button></div>
             </div>`
           : ""
       }
@@ -724,6 +738,7 @@ export function renderStudyNote(container, node, allNodes, actions) {
                   : ""
               }
             </div>
+            <p class="note-sec-hint">从一面基础 → 二面深挖 → 三面高并发：先自己在脑子里口述一遍，再点击展开核对采分点。</p>
 
             ${interviewTree.length > 0 ? `<div class="boss-tree-stack" id="boss-tree-host"></div>` : ""}
 
@@ -782,6 +797,7 @@ export function renderStudyNote(container, node, allNodes, actions) {
               <button type="button" data-fn-mode="preview" aria-pressed="false">预览</button>
             </div>
           </div>
+          <p class="note-sec-hint">合上正文，用你自己的大白话记下 3 句最核心的理解（支持直接 <code>Ctrl+V</code> 粘贴截图），保存后同步云端不丢失。</p>
           <div class="notepad-card">
             <div id="feynman-edit-pane">
               <label class="field">
@@ -1273,12 +1289,14 @@ export function renderStudyNote(container, node, allNodes, actions) {
   container.querySelector("#btn-note-acp-tutor-menu")?.addEventListener("click", triggerAcpTutor);
   container.querySelector("#btn-note-tutor-prompt")?.addEventListener("click", triggerCopyTutor);
   container.querySelector("#btn-note-tutor-prompt-top")?.addEventListener("click", triggerCopyTutor);
+  container.querySelector("#btn-note-tutor-inline")?.addEventListener("click", triggerCopyTutor);
   container.querySelector("#btn-note-acp-grill")?.addEventListener("click", triggerAcpGrill);
   container.querySelector("#btn-note-acp-grill-menu")?.addEventListener("click", triggerAcpGrill);
   container.querySelector("#btn-note-acp-grill-inline")?.addEventListener("click", triggerAcpGrill);
   container.querySelector("#btn-note-grill-prompt")?.addEventListener("click", triggerCopyGrill);
   container.querySelector("#btn-note-grill-prompt-top")?.addEventListener("click", triggerCopyGrill);
   container.querySelector("#btn-note-grill-prompt-inline")?.addEventListener("click", triggerCopyGrill);
+  container.querySelector("#btn-note-grill-inline-core")?.addEventListener("click", triggerCopyGrill);
   container.querySelector("#btn-note-append-chat")?.addEventListener("click", () => {
     closeNoteMore();
     actions.openQuickCapture?.({ mode: "append", targetNodeId: node.id });

@@ -19,8 +19,8 @@ function escapeHtml(s) {
 
 const VOLUME_THEMES = [
   {
-    vol: "VOL. 01",
-    edition: "CORE ENGINE",
+    vol: "第 1 卷",
+    edition: "后端与搜索底座",
     spineTag: "W01—W03",
     clothBg: "linear-gradient(155deg, #0d2b26 0%, #091e1b 55%, #061412 100%)",
     spineBg: "linear-gradient(90deg, #071714 0%, #123831 38%, #0a221d 100%)",
@@ -29,15 +29,15 @@ const VOLUME_THEMES = [
     foilSoft: "rgba(94, 234, 212, 0.24)",
     aura: "rgba(20, 184, 166, 0.22)",
     paperAura: "rgba(15, 118, 110, 0.13)",
-    metric: "0.408 ms · RRF 0.0595",
-    quote: "从 FastAPI、B+Tree 覆盖索引到 pgvector 混合检索的工程底座",
+    metric: "Python 工程 · PG 数据库 · 混合检索",
+    quote: "打牢后端核心基本功：FastAPI 接口、HTTP/httpx、B+Tree 索引、MVCC 事务与混合检索",
     featuredNoteId: "kp-3.4.1",
     featuredNoteLabel: "3.4.1 MVCC 快照精读",
     foilCover: "./assets/cover-vol1-foil.jpg",
   },
   {
-    vol: "VOL. 02",
-    edition: "DISTRIBUTED & AI",
+    vol: "第 2 卷",
+    edition: "高并发与 AI Agent",
     spineTag: "W04—W06",
     clothBg: "linear-gradient(155deg, #102042 0%, #0b1630 55%, #070e20 100%)",
     spineBg: "linear-gradient(90deg, #070e20 0%, #173063 38%, #0c1936 100%)",
@@ -46,15 +46,15 @@ const VOLUME_THEMES = [
     foilSoft: "rgba(147, 197, 253, 0.24)",
     aura: "rgba(59, 130, 246, 0.24)",
     paperAura: "rgba(37, 99, 235, 0.12)",
-    metric: "4-Step FSM · 0 幻觉门禁",
-    quote: "Redis Lua 原子锁、ARQ 异步状态机、FastMCP 只读沙箱与引用强校验",
+    metric: "Redis 缓存锁 · 异步队列 · 受控 Agent",
+    quote: "搞定大厂最爱考的并发与 AI 工程：Redis 锁、Asyncio/ARQ、SSE 流式、FastMCP 与防幻觉门禁",
     featuredNoteId: "kp-5.2.3",
     featuredNoteLabel: "5.2.3 受控 Agent 硬预算",
     foilCover: "./assets/cover-vol2-foil.jpg",
   },
   {
-    vol: "VOL. 03",
-    edition: "EVAL & PRODUCTION",
+    vol: "第 3 卷",
+    edition: "评测与部署上线",
     spineTag: "W07—W10",
     clothBg: "linear-gradient(155deg, #33210b 0%, #241607 55%, #160d04 100%)",
     spineBg: "linear-gradient(90deg, #160d04 0%, #4d3110 38%, #291a08 100%)",
@@ -63,15 +63,15 @@ const VOLUME_THEMES = [
     foilSoft: "rgba(252, 211, 77, 0.26)",
     aura: "rgba(245, 158, 11, 0.20)",
     paperAura: "rgba(180, 100, 14, 0.12)",
-    metric: "V0→V3 消融 · 2C2G 部署",
-    quote: "防时间穿越评测、四版本消融实验、pytest 回归与公网 Caddy 生产上线",
+    metric: "防泄露评测 · 消融实验 · Docker 上线",
+    quote: "让项目经得起面试官深挖：防时间穿越评测、V0→V3 消融量化跑分、单测与公网部署",
     featuredNoteId: "kp-7.1.1",
     featuredNoteLabel: "7.1.1 防数据泄露评测集",
     foilCover: "./assets/cover-vol3-foil.jpg",
   },
   {
-    vol: "VOL. 04",
-    edition: "INTERVIEW & ALGO",
+    vol: "第 4 卷",
+    edition: "简历与面试冲刺",
     spineTag: "W11—终章",
     clothBg: "linear-gradient(155deg, #27153d 0%, #1b0e2b 55%, #11081c 100%)",
     spineBg: "linear-gradient(90deg, #11081c 0%, #3b205c 38%, #211136 100%)",
@@ -80,8 +80,8 @@ const VOLUME_THEMES = [
     foilSoft: "rgba(216, 180, 254, 0.26)",
     aura: "rgba(168, 85, 247, 0.22)",
     paperAura: "rgba(124, 58, 237, 0.12)",
-    metric: "Hot 100 · 8 道高压压测",
-    quote: "简历量化重写、3 分钟连环追问反杀、手撕 LRU 与 48h 盲敲过关",
+    metric: "1 页简历 · 8 道压测 · Hot 100",
+    quote: "冲刺大厂实习 Offer：高密度量化简历、8 道项目灵魂压测反杀与高频算法盲敲过关",
     featuredNoteId: "kp-2.4.3",
     featuredNoteLabel: "LC 146 双向链表 LRU",
     foilCover: "./assets/cover-vol4-foil.jpg",
@@ -153,13 +153,13 @@ export function renderBookshelfHeroHtml({ parts, chapters, nodes, progress, tota
         <!-- Minimalist Museum Header (Extreme Restraint — Zero SaaS Box Noise) -->
         <header class="press-masthead">
           <div class="press-kicker mono">
-            <span class="press-kicker-dot" aria-hidden="true"></span>[ ISSUELENS EDITION · ${escapeHtml(progress.currentWeek)} ]
+            <span class="press-kicker-dot" aria-hidden="true"></span>[ 四阶段通关路线图 · 按顺序从 0 学到大厂实习 ]
           </div>
           <h1 class="press-title">
-            后端与 AI Agent 的<span class="press-title-em">实体工程书阁</span>
+            后端与 AI Agent <span class="press-title-em">四卷课程书架</span>
           </h1>
           <p class="press-subtitle">
-            全书四卷 · ${nodes.length} 篇深挖精讲 · ${totalRealFigs} 张高清图 · ${pdfCount} 份教材 PDF — 切换或拖拽 360° 旋转精装卷册，点按即读。
+            全书 4 卷 · ${nodes.length} 节精讲 · ${totalRealFigs} 张原理图 · ${pdfCount} 份原稿资料 — 点选任意一卷查看包含周次，点击书本直接进入学习。
           </p>
         </header>
 
@@ -253,11 +253,9 @@ export function renderBookshelfHeroHtml({ parts, chapters, nodes, progress, tota
 
           <div class="bookshelf-plinth" aria-hidden="true"></div>
           <div class="bookshelf-hint mono" aria-hidden="true">
-            <span>← / → 切换卷册</span>
+            <span>点击任意一卷预览章节与进度</span>
             <span>·</span>
-            <span>左右拖拽当前书本可 360° 自由旋转观赏书脊与封底</span>
-            <span>·</span>
-            <span>点击翻开</span>
+            <span>点下方按钮直接继续学习</span>
           </div>
         </div>
 

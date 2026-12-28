@@ -5741,3 +5741,133 @@ body.is-auth-locked .mobile-nav-backdrop {
   .feynman-gloss-tip { display: none; }
   .df-backlog-details { margin-left: 0; width: 100%; }
 }
+
+
+/* ============================================================================
+   V11.0 CLARITY & STUDY-FIRST COCKPIT REFINEMENTS
+   ============================================================================ */
+
+/* 1. Study-First Home Cockpit Top Breathing Room & Compact Milestones */
+.home-study-first {
+  padding-top: 22px;
+  padding-bottom: 18px;
+}
+.home-deadlines-strip {
+  margin-top: 16px;
+  padding-top: 14px;
+  border-top: 1px dashed var(--border);
+}
+.hds-head {
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--ink-muted);
+  letter-spacing: 0.04em;
+  margin-bottom: 8px;
+}
+.hds-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+}
+.hds-item {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  padding: 9px 11px;
+  border-radius: 10px;
+  background: var(--paper);
+  border: 1px solid var(--border);
+}
+.hds-name {
+  font-size: 12px;
+  color: var(--ink-secondary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.hds-item strong {
+  font-size: 12.5px;
+  color: var(--amber);
+}
+.home-radar-details {
+  margin-top: 14px;
+  padding-top: 12px;
+  border-top: 1px dashed var(--border);
+}
+.home-radar-details > summary {
+  cursor: pointer;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--ink-secondary);
+  user-select: none;
+}
+.home-radar-details > summary:hover {
+  color: var(--ink);
+}
+
+/* 2. Note Reader Plain-Chinese Section Hints & 2-Step AI Coach Duo */
+.note-sec-hint {
+  margin: -4px 0 14px;
+  font-size: 12.8px;
+  line-height: 1.6;
+  color: var(--ink-muted);
+}
+.note-ai-duo-bar {
+  margin: 24px 0 14px;
+  padding: 16px 18px;
+  border-radius: 14px;
+  background: var(--surface);
+  border: 1px solid var(--border-strong);
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.note-ai-duo-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.note-ai-duo-copy strong {
+  font-size: 14px;
+  color: var(--ink);
+}
+.note-ai-duo-copy span {
+  font-size: 12.5px;
+  color: var(--ink-secondary);
+  line-height: 1.55;
+}
+.note-ai-duo-btns {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+/* 3. Deduplicate HD Diagrams in Desktop Split Mode (Left Visual Stage already renders them!) */
+@media (min-width: 1101px) {
+  .note-page-wrap:not(.focus-mode) .inline-diagrams-only {
+    display: none;
+  }
+}
+
+/* 4. Labs 5-Tab Responsive Grid + Embedded Full-Stack Flow Wrapper */
+@media (min-width: 1040px) {
+  .lab-switcher {
+    grid-template-columns: repeat(5, minmax(0, 1fr));
+  }
+}
+.lab-live-flow-wrap .samwho-sim-section {
+  margin: 0 !important;
+  border: none !important;
+  background: transparent !important;
+  box-shadow: none !important;
+  padding: 4px 0 !important;
+}
+
+@media (max-width: 720px) {
+  .hds-grid {
+    grid-template-columns: 1fr;
+  }
+  .home-study-first {
+    padding-top: 12px;
+  }
+}

@@ -16,6 +16,7 @@ from typing import Any
 from knowledge_pillars import DEEP_TEXTBOOK_NOTES
 from knowledge_deep_v3 import enrich_note_v3
 from knowledge_v4_unique import apply_v4_unique_enrichment
+from knowledge_textbook_v11 import apply_v11_master_textbook
 
 # 28 unique HD studio infographics (16 unique Desktop PNGs + 12 Downloads PDF PNGs)
 REAL_DIAGRAM_MAP: dict[str, list[dict[str, str]]] = {
@@ -575,4 +576,5 @@ def get_rich_note(node: dict[str, Any]) -> dict[str, Any]:
         "interviewQA": base.get("interviewQA", []),
     }
     enriched = enrich_note_v3(node, rich)
-    return copy.deepcopy(apply_v4_unique_enrichment(node, enriched))
+    v4 = apply_v4_unique_enrichment(node, enriched)
+    return copy.deepcopy(apply_v11_master_textbook(node, v4))

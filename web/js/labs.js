@@ -4,6 +4,8 @@
  * with full Sunlit Paper + Eye-Care Night theme awareness and live HashMap inspection.
  */
 
+import { renderLiveFlowSimHtml, mountLiveFlowSim, cleanupLiveFlowSim } from "./live_flow_sim.js";
+
 function escapeHtml(s) {
   return String(s || "")
     .replaceAll("&", "&amp;")
@@ -21,13 +23,14 @@ export function stopLabAnimations() {
     cancelAnimationFrame(activeLoopRaf);
     activeLoopRaf = null;
   }
+  cleanupLiveFlowSim();
 }
 
 export function setActiveLab(id) {
   activeLabId = id;
 }
 
-export function renderLabsPage(container, onSelectLab = null, appData = null) {
+export function renderLabsPage(container, onSelectLab = null, appData = null, actions = null) {
   stopLabAnimations();
 
   const nodeMap = new Map((appData?.nodes || []).map((n) => [n.id, n]));
@@ -39,28 +42,29 @@ export function renderLabsPage(container, onSelectLab = null, appData = null) {
   };
 
   const tabs = [
-    { id: "hybrid-rrf", k: statusTag("kp-3.3.2", "W03 · IssueLens"), title: "Hybrid Search × RRF", sub: "复现 Bad Case #1 (2.14.4)" },
-    { id: "mvcc", k: statusTag("kp-3.4.1", "W03 · 3.4.1"), title: "PostgreSQL MVCC", sub: "xmin/xmax · RC vs RR 快照" },
-    { id: "asyncio-loop", k: statusTag("kp-5.3.4", "W05 · asyncio"), title: "FastAPI Event Loop", sub: "直观看透同步阻塞卡死协程" },
-    { id: "lru-cache", k: statusTag("kp-2.4.3", "W02 · LC 146"), title: "LRU 双向链表 + 哈希", sub: "O(1) 提头与淘汰同步删键" },
+    { id: "hybrid-rrf", k: statusTag("kp-3.3.2", "W03 · 搜索融合"), title: "混合检索 × RRF 融合", sub: "亲手调权重看 2.14.4 如何逆转排第 1" },
+    { id: "mvcc", k: statusTag("kp-3.4.1", "W03 · 事务快照"), title: "PG MVCC 多版本快照", sub: "两事务并发读写对比 RC 与 RR" },
+    { id: "asyncio-loop", k: statusTag("kp-4.2.0", "W04 · 异步防卡死"), title: "FastAPI 事件循环阻塞", sub: "一眼看懂同步阻塞为什么卡死全站" },
+    { id: "lru-cache", k: statusTag("kp-2.4.3", "W02 · LC 146"), title: "LRU 双向链表 + 哈希", sub: "单步演示 O(1) 提头与淘汰删键" },
+    { id: "live-flow", k: "全栈全景 · IssueLens", title: "全栈请求流量仿真", sub: "看一条提问如何穿过搜索、锁与 Agent" },
   ];
 
   container.innerHTML = `
     <div class="container-wide">
-      <div class="anim-rise" style="margin-bottom:28px;">
-        <span class="eyebrow mono">INTERACTIVE SANDBOXES · 动手玩透抽象原理</span>
-        <h1 class="hero-headline" style="font-size:30px;margin-bottom:8px;">交互式原理实验室</h1>
-        <p style="margin:0;color:var(--ink-secondary);font-size:15px;">把最容易背混的底层原理和你的真实项目踩坑做成可调参、可单步演练的交互模型。</p>
+      <div class="anim-rise" style="margin-bottom:24px;">
+        <span class="eyebrow mono">INTERACTIVE SANDBOXES · 亲手点一点就看懂</span>
+        <h1 class="hero-headline" style="font-size:29px;margin-bottom:8px;">互动原理演练台</h1>
+        <p style="margin:0;color:var(--ink-secondary);font-size:14.5px;">看不懂干巴巴的文字时来这里：选一个下面的原理模型，亲手调参数、点按钮，亲眼看见底层是怎么一步步跑起来的。</p>
       </div>
 
-      <div class="lab-switcher stagger-grid" role="tablist" aria-label="交互式实验室切换">
+      <div class="lab-switcher stagger-grid" role="tablist" aria-label="互动原理演练台切换">
         ${tabs
           .map(
             (t) => `
           <button type="button" role="tab" aria-selected="${activeLabId === t.id ? "true" : "false"}" class="lab-pill-card ${activeLabId === t.id ? "active" : ""}" data-lab="${t.id}">
             <div class="mono" style="font-size:10.5px;color:var(--cobalt);font-weight:700;margin-bottom:4px;">${escapeHtml(t.k)}</div>
-            <div style="font-size:15px;font-weight:700;margin-bottom:3px;">${t.title}</div>
-            <div style="font-size:12px;color:var(--ink-muted);">${t.sub}</div>
+            <div style="font-size:14.5px;font-weight:700;margin-bottom:3px;">${t.title}</div>
+            <div style="font-size:12px;color:var(--ink-muted);line-height:1.45;">${t.sub}</div>
           </button>`
           )
           .join("")}
@@ -81,20 +85,28 @@ export function renderLabsPage(container, onSelectLab = null, appData = null) {
         b.setAttribute("aria-selected", isAct ? "true" : "false");
       });
       if (typeof onSelectLab === "function") onSelectLab(activeLabId);
-      mountSingleLab(activeLabId, mountTarget);
+      mountSingleLab(activeLabId, mountTarget, actions);
     });
   });
 
-  mountSingleLab(activeLabId, mountTarget);
+  mountSingleLab(activeLabId, mountTarget, actions);
 }
 
-export function mountSingleLab(labId, stage) {
+export function mountSingleLab(labId, stage, actions = null) {
   stopLabAnimations();
   if (!stage) return;
   if (labId === "hybrid-rrf") mountHybridRRFLab(stage);
   else if (labId === "mvcc") mountMVCCLab(stage);
   else if (labId === "asyncio-loop") mountAsyncioLab(stage);
   else if (labId === "lru-cache") mountLRULab(stage);
+  else if (labId === "live-flow") {
+    stage.innerHTML = `<div class="lab-live-flow-wrap">${renderLiveFlowSimHtml()}</div>`;
+    const sec = stage.querySelector(".reveal-on-scroll");
+    if (sec) sec.classList.add("is-revealed");
+    mountLiveFlowSim(stage, {
+      onOpenNote: (nid) => actions?.openNote?.(nid),
+    });
+  }
 }
 
 /* ==================== 1. Hybrid Search + RRF (Static Slider DOM, Zero Drag-Break) ==================== */

@@ -16,11 +16,6 @@ import {
   cleanupBookshelf3D,
 } from "./bookshelf_3d.js";
 import {
-  renderLiveFlowSimHtml,
-  mountLiveFlowSim,
-  cleanupLiveFlowSim,
-} from "./live_flow_sim.js";
-import {
   copyTextWithFallback,
   renderDailyFocusHtml,
   initQuickCaptureModal,
@@ -326,35 +321,30 @@ function renderHome(root) {
     notes,
     progress,
     resolvedBlindspots,
-    architectureLayers,
-    weakNodeIds,
     studyActivity,
     srsReviews,
     hot100,
   } = appData;
   const resolvedSet = new Set(resolvedBlindspots || []);
-  const layers = architectureLayers || [];
-  const activeLayer = layers.find((l) => l.id === state.activeArchId) || layers[0];
-  const nodeMap = new Map(nodes.map((n) => [n.id, n]));
-
   const pdfDocs = notes.filter((d) => d.kind === "downloads_pdf" || d.kind === "downloads_auto_pdf");
   const totalRealFigs = new Set(
     nodes.flatMap((n) => (n.rich?.realImages || []).filter(isValidRealImage).map((img) => img.path))
   ).size;
 
   root.innerHTML = `
-    <!-- ACT 1: STRIPE PRESS 3D PHYSICAL HARDCOVER BOOKSHELF -->
-    ${renderBookshelfHeroHtml({ parts, chapters, nodes, progress, totalRealFigs, pdfCount: pdfDocs.length })}
-
-    <div class="container-xl home-below-fold">
-      <!-- ACT 2: UNIFIED TODAY'S COMMAND DECK (Daily 15-Min Focus + Deadlines & Blindspots, ZERO Duplication!) -->
+    <!-- ACT 1: STUDY-FIRST DAILY COCKPIT (Open and learn in 3 seconds — zero clutter!) -->
+    <div class="container-xl home-study-first">
       ${renderDailyFocusHtml(appData)}
 
-      <section class="home-bottom-grid reveal-on-scroll" aria-label="错题复测清单与三道硬死线">
-        <div class="paper-panel">
+      <!-- ACT 2: REVIEW & RHYTHM DASHBOARD (Only actionable review data: Mistakes + 48h SRS & Heatmap) -->
+      <section class="telemetry-bento stagger-grid reveal-on-scroll" aria-label="错题清单、48小时复习与学习节奏">
+        <div class="bento-card glow-card">
           <div class="sec-head" style="margin-bottom:10px;">
-            <h2 class="sec-title" style="font-size:18.5px;">错题与薄弱点复测清单</h2>
-            <span class="sec-sub mono">拒绝假会 · 逐项清零</span>
+            <div>
+              <span class="eyebrow mono" style="margin-bottom:3px;">MISTAKE LOG · 逐项清零</span>
+              <h2 class="sec-title" style="font-size:18.5px;">待销账错题清单</h2>
+            </div>
+            <button type="button" class="pill-action mono" data-df-view="labs">去互动演练台 →</button>
           </div>
           ${progress.blindspots
             .map((bs) => {
@@ -369,162 +359,59 @@ function renderHome(root) {
                   <div class="bs-desc">${escapeHtml(bs.detail)}</div>
                 </div>
                 <div class="bs-btn-col">
-                  <button type="button" class="pill-action" data-open-note="${escapeHtml(bs.relatedNodeId)}">精读笔记 →</button>
+                  <button type="button" class="pill-action" data-open-note="${escapeHtml(bs.relatedNodeId)}">去学这节 →</button>
                   <button type="button" class="pill-action ${done ? "ok" : ""}" data-bs-toggle="${escapeHtml(bs.id)}">${done ? "✓ 已吃透" : "标记吃透"}</button>
                 </div>
               </div>`;
             })
             .join("")}
-        </div>
 
-        <div class="paper-panel">
-          <div class="sec-head" style="margin-bottom:10px;gap:6px;">
-            <h2 class="sec-title" style="font-size:18.5px;white-space:nowrap;">三道硬死线</h2>
-            <span class="sec-sub mono" style="white-space:nowrap;">防烂尾里程碑</span>
-          </div>
-          ${progress.deadlines
-            .map(
-              (dl) => `
-            <div class="deadline-row">
-              <div style="display:flex;justify-content:space-between;align-items:baseline;gap:8px;margin-bottom:4px;">
-                <strong style="font-size:14px;">${escapeHtml(dl.name)}</strong>
-                <span class="mono" style="font-size:12px;font-weight:700;color:var(--amber);">剩 ${daysUntil(dl.date)} 天</span>
-              </div>
-              <div style="font-size:12.5px;color:var(--ink-secondary);">${escapeHtml(dl.target)}</div>
-              <div class="mono" style="font-size:11px;color:var(--ink-muted);margin-top:3px;">目标日：${escapeHtml(dl.date)}</div>
-            </div>`
-            )
-            .join("")}
-        </div>
-      </section>
-
-      <!-- ACT 3: SAMWHO LIVE BACKEND TRAFFIC PHYSICS SIMULATOR + INTEGRATED 7-LAYER INSPECTOR DRAWER -->
-      ${renderLiveFlowSimHtml()}
-
-      ${
-        activeLayer
-          ? `
-        <section class="arch-stage is-compact glow-card reveal-on-scroll" id="arch-stage-root" aria-label="IssueLens 7 大工程层级掌握度解剖面板">
-          <div class="arch-stage-top">
-            <div class="arch-stage-title">
-              <span class="live-pulse"></span>
-              <span>联动架构解剖 · ${escapeHtml(activeLayer.name)}</span>
-              <span class="arch-stage-hint mono" style="font-size:11.5px;color:var(--ink-muted);font-weight:500;">· 点击上方活体仿真任意站台即实时切换下钻</span>
-            </div>
-            <button type="button" class="pill-action mono" id="btn-toggle-arch-bar" aria-controls="arch-pipeline-wrap" aria-expanded="false">展开 7 层切换栏 ▾</button>
-          </div>
-
-          <div class="arch-pipeline-wrap" id="arch-pipeline-wrap">
-            <svg class="arch-flow-svg" viewBox="0 0 1200 24" preserveAspectRatio="none" aria-hidden="true">
-              <line class="arch-flow-line" x1="0" y1="12" x2="1200" y2="12"></line>
-              <line class="arch-flow-packets" x1="0" y1="12" x2="1200" y2="12"></line>
-            </svg>
-            <div class="arch-nodes-row" role="tablist" aria-label="架构层级选择">
-              ${layers
-                .map((layer) => {
-                  const lNodes = (layer.nodeIds || []).map((id) => nodeMap.get(id)).filter(Boolean);
-                  const lm = lNodes.filter((n) => n.status === "mastered").length;
-                  const lPct = Math.round((lm / Math.max(1, lNodes.length)) * 100);
-                  const isAct = layer.id === activeLayer.id;
-                  const accent = resolveThemeColor(layer.color);
-                  return `
-                  <button type="button" role="tab" id="arch-tab-${escapeHtml(layer.id)}" aria-controls="arch-inspector" aria-selected="${isAct ? "true" : "false"}" tabindex="${isAct ? "0" : "-1"}" class="arch-node-btn ${isAct ? "active" : ""}" style="--layer-color:${accent};" data-arch-id="${escapeHtml(layer.id)}">
-                    <span class="an-top mono">
-                      <span class="an-step">${escapeHtml(layer.step)}</span>
-                      <span class="an-pct">${lPct}%</span>
-                    </span>
-                    <span class="an-name">${escapeHtml(layer.name)}</span>
-                    <span class="an-short">${escapeHtml(layer.short)}</span>
-                  </button>`;
-                })
+          <div class="home-deadlines-strip" aria-label="阶段里程碑截止日期">
+            <div class="hds-head mono">阶段截止日期（防烂尾）</div>
+            <div class="hds-grid">
+              ${progress.deadlines
+                .map(
+                  (dl) => `
+                <div class="hds-item" title="${escapeHtml(dl.target)}">
+                  <span class="hds-name">${escapeHtml(dl.name.replace(/^死线\s*\d+\s*·\s*/, ""))}</span>
+                  <strong class="mono">剩 ${daysUntil(dl.date)} 天</strong>
+                </div>`
+                )
                 .join("")}
             </div>
           </div>
-
-          <div class="arch-inspector" id="arch-inspector" role="tabpanel" aria-labelledby="arch-tab-${escapeHtml(activeLayer.id)}">
-            ${renderArchInspectorHtml(activeLayer)}
-          </div>
-        </section>`
-          : ""
-      }
-
-      <!-- ACT 4: ENTERPRISE INTERVIEW READINESS MATRIX + 12-WEEK HEATMAP & 48H SRS QUEUE -->
-      <section class="telemetry-bento stagger-grid reveal-on-scroll">
-        <div class="bento-card glow-card">
-          <div class="sec-head" style="margin-bottom:12px;">
-            <div>
-              <span class="eyebrow mono" style="margin-bottom:4px;">INTERVIEW READINESS · 实时同步 ${nodes.length} 篇</span>
-              <h2 class="sec-title" style="font-size:19.5px;">大厂面试就绪度矩阵</h2>
-            </div>
-            <button type="button" class="pill-action mono" data-df-view="library">原稿与 PDF (${pdfDocs.length}) →</button>
-          </div>
-          ${renderCapabilityRadarHtml(parts, chapters, nodes, hot100)}
         </div>
 
         <div class="bento-card glow-card">
-          <div class="sec-head" style="margin-bottom:12px;">
+          <div class="sec-head" style="margin-bottom:10px;">
             <div>
-              <span class="eyebrow mono" style="margin-bottom:4px;">LEARNING PULSE &amp; 48H SRS</span>
-              <h2 class="sec-title" style="font-size:19.5px;">学习活跃热力图与 48h 盲测队列</h2>
+              <span class="eyebrow mono" style="margin-bottom:3px;">ANTI-FORGETTING · 反遗忘复习</span>
+              <h2 class="sec-title" style="font-size:18.5px;">学习热力图与 48h 到期复习</h2>
             </div>
-            <span class="sec-sub mono">反遗忘 · 真过关</span>
+            <button type="button" class="pill-action mono" data-df-view="library">原稿资料 (${pdfDocs.length}) →</button>
           </div>
           ${renderHeatmapAndSrsHtml(studyActivity, srsReviews, nodes, hot100)}
+
+          <details class="home-radar-details">
+            <summary class="mono">展开查看大厂面试能力就绪度统计 ▾</summary>
+            <div style="margin-top:12px;">
+              ${renderCapabilityRadarHtml(parts, chapters, nodes, hot100)}
+            </div>
+          </details>
         </div>
       </section>
     </div>
+
+    <!-- ACT 3: 4-VOLUME COURSE BOOKSHELF (Visual Roadmap to jump into any stage) -->
+    ${renderBookshelfHeroHtml({ parts, chapters, nodes, progress, totalRealFigs, pdfCount: pdfDocs.length })}
   `;
 
-  // Wire Architecture Stage interactive switching (collapsible drawer + live sync with Samwho simulator)
-  const archStageEl = root.querySelector("#arch-stage-root");
-  const toggleArchBtn = root.querySelector("#btn-toggle-arch-bar");
-  toggleArchBtn?.addEventListener("click", () => {
-    const compact = archStageEl?.classList.toggle("is-compact");
-    toggleArchBtn.textContent = compact ? "展开 7 层切换栏 ▾" : "收起 7 层切换栏 ▴";
-    toggleArchBtn.setAttribute("aria-expanded", compact ? "false" : "true");
-  });
-  const archBtns = Array.from(root.querySelectorAll("[data-arch-id]"));
-  const inspector = root.querySelector("#arch-inspector");
-  const bindInspectorNotes = () => {
-    inspector?.querySelectorAll("[data-open-note]").forEach((el) => {
-      el.addEventListener("click", () => actions.openNote(el.dataset.openNote));
-    });
-  };
-  bindInspectorNotes();
-
-  const selectArchBtn = (btn) => {
-    const nextId = btn.dataset.archId;
-    const nextLayer = layers.find((l) => l.id === nextId);
-    if (!nextLayer || !inspector) return;
-    state.activeArchId = nextId;
-    const titleSpan = archStageEl?.querySelector(".arch-stage-title span:nth-child(2)");
-    if (titleSpan) titleSpan.textContent = `联动架构解剖 · ${nextLayer.name}`;
-    archBtns.forEach((b) => {
-      const act = b.dataset.archId === nextId;
-      b.classList.toggle("active", act);
-      b.setAttribute("aria-selected", act ? "true" : "false");
-      b.setAttribute("tabindex", act ? "0" : "-1");
-    });
-    inspector.setAttribute("aria-labelledby", `arch-tab-${nextId}`);
-    inspector.innerHTML = renderArchInspectorHtml(nextLayer);
-    bindInspectorNotes();
-  };
-  archBtns.forEach((btn) => btn.addEventListener("click", () => selectArchBtn(btn)));
-  bindTablistArrows(archBtns, (btn) => selectArchBtn(btn));
-
-  // Mount V6 Screen 1 (Stripe Press 3D Physical Hardcover Bookshelf) & Screen 2 (Samwho Traffic Physics Engine)
+  // Mount 4-Volume Hardcover Bookshelf
   mountBookshelf3D(root, {
     parts,
     chapters,
     nodes,
     onOpenChapter: (chapId) => actions.openChapter(chapId),
-    onOpenNote: (noteId) => actions.openNote(noteId),
-  });
-  mountLiveFlowSim(root, {
-    onSelectLayer: (layerId) => {
-      const targetBtn = archBtns.find((b) => b.dataset.archId === layerId);
-      if (targetBtn) selectArchBtn(targetBtn);
-    },
     onOpenNote: (noteId) => actions.openNote(noteId),
   });
   mountHomeReveals(root);
@@ -576,9 +463,7 @@ function renderHome(root) {
     });
   });
   root.querySelectorAll("[data-open-note]").forEach((el) => {
-    if (!inspector || !inspector.contains(el)) {
-      el.addEventListener("click", () => actions.openNote(el.dataset.openNote));
-    }
+    el.addEventListener("click", () => actions.openNote(el.dataset.openNote));
   });
   root.querySelectorAll("[data-home-chap]").forEach((el) => {
     el.addEventListener("click", () => actions.openChapter(el.dataset.homeChap));
@@ -1371,7 +1256,7 @@ function applyHashRoute(rawHash) {
   }
   if (head === "labs") {
     state.view = "labs";
-    const validLabs = new Set(["hybrid-rrf", "mvcc", "asyncio-loop", "lru-cache"]);
+    const validLabs = new Set(["hybrid-rrf", "mvcc", "asyncio-loop", "lru-cache", "live-flow"]);
     const nextLab = tail && validLabs.has(tail) ? tail : "hybrid-rrf";
     state.activeLabId = nextLab;
     setActiveLab(nextLab);
@@ -1397,7 +1282,6 @@ function renderCurrentView(opts = {}) {
   cleanupNoteReader();
   cleanupMockInterview();
   cleanupBookshelf3D();
-  cleanupLiveFlowSim();
   cleanupHomeReveal();
   if (!opts.skipHash) syncHashFromState(Boolean(opts.replaceHash));
   renderTopNav();
@@ -1416,7 +1300,7 @@ function renderCurrentView(opts = {}) {
     renderLabsPage(root, (labId) => {
       state.activeLabId = labId;
       syncHashFromState(false);
-    }, appData);
+    }, appData, actions);
   } else if (state.view === "library") renderLibrary(root);
   else if (state.view === "hot100") renderHot100(root);
 
@@ -1723,12 +1607,13 @@ function initSearch() {
       });
 
     [
-      { id: "hybrid-rrf", label: "⚡ 实验室：Hybrid Search × RRF (2.14.4 Bad Case)" },
-      { id: "mvcc", label: "⚡ 实验室：PostgreSQL MVCC 双事务快照沙箱" },
-      { id: "asyncio-loop", label: "⚡ 实验室：FastAPI asyncio 事件循环阻塞模拟" },
-      { id: "lru-cache", label: "⚡ 实验室：LC 146 LRU 双向链表演练台" },
+      { id: "hybrid-rrf", label: "⚡ 演练台：混合检索 × RRF 融合 (2.14.4 案例)" },
+      { id: "mvcc", label: "⚡ 演练台：PG MVCC 多版本快照沙箱" },
+      { id: "asyncio-loop", label: "⚡ 演练台：FastAPI 事件循环阻塞模拟" },
+      { id: "lru-cache", label: "⚡ 演练台：LC 146 LRU 双向链表演练" },
+      { id: "live-flow", label: "⚡ 演练台：全栈请求流量物理仿真" },
     ].forEach((l) => {
-      if (!t || l.label.toLowerCase().includes(t)) rows.push({ label: l.label, tag: "LAB", run: () => actions.openLab(l.id) });
+      if (!t || l.label.toLowerCase().includes(t)) rows.push({ label: l.label, tag: "演练台", run: () => actions.openLab(l.id) });
     });
 
     appData.notes
