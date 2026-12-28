@@ -27,6 +27,13 @@ import {
 } from "./quick_capture.js";
 import { initAcpDrawer } from "./acp_drawer.js";
 import { highlightCode } from "./highlighter.js";
+import {
+  escapeHtml,
+  isSafeUrl,
+  cleanChapterTitle,
+  compressImageDataUrl,
+  bindModalFocusTrap,
+} from "./utils.js";
 
 let homeRevealObserver = null;
 function cleanupHomeReveal() {
@@ -60,6 +67,35 @@ function mountHomeReveals(root) {
 }
 
 let appData = null;
+let runtimeCapabilities = {
+  cloudMode: false,
+  firestoreEnabled: false,
+  pdfExtractAvailable: true,
+  maxCloudPasteKb: 664,
+};
+
+function applyRuntimeCapabilities(caps) {
+  if (!caps || typeof caps !== "object") return;
+  runtimeCapabilities = { ...runtimeCapabilities, ...caps };
+  const syncBtn = document.getElementById("btn-sync-now");
+  if (syncBtn && runtimeCapabilities.cloudMode) {
+    syncBtn.title = "从云端 Firestore 同步最新学习进度与远程推送笔记";
+    syncBtn.setAttribute("aria-label", "同步云端笔记");
+  }
+  const importSub = document.getElementById("import-modal-sub");
+  const dropHint = document.getElementById("dropzone-hint");
+  const fileInput = document.getElementById("import-file-input");
+  const dropTitle = document.getElementById("dropzone-title");
+  if (!runtimeCapabilities.pdfExtractAvailable) {
+    if (importSub) {
+      importSub.textContent = "云端轻量模式支持直接导入 .md / .markdown / .txt 笔记并持久化到 Cloud Firestore；大型教材 PDF 请在本机运行 scripts/bundle_for_cloud.py 后同步。";
+    }
+    if (dropTitle) dropTitle.textContent = "把 Markdown / 文本笔记拖到这里，或点击选择文件";
+    if (dropHint) dropHint.textContent = "云端支持 .md / .markdown / .txt · 正文直存 Cloud Firestore 持久不丢";
+    if (fileInput) fileInput.setAttribute("accept", ".md,.markdown,.txt");
+  }
+}
+
 let state = {
   view: "home", // home | handbook | note | mock | labs | library | hot100
   chapterId: "chap-3",
@@ -72,30 +108,10 @@ let state = {
   mockFocusNodeId: null,
 };
 
-function escapeHtml(s) {
-  return String(s || "")
-    .replaceAll("&", "&amp;")
-    .replaceAll("<", "&lt;")
-    .replaceAll(">", "&gt;")
-    .replaceAll('"', "&quot;")
-    .replaceAll("'", "&#39;");
-}
-
-function isSafeUrl(url, allowHttp = true) {
-  const u = String(url || "").trim();
-  if (/^(\/api\/|\.\/assets\/|assets\/)/.test(u)) return true;
-  if (allowHttp && /^https?:\/\//i.test(u)) return true;
-  return false;
-}
-
 function stripInlineMd(s) {
   return String(s || "")
     .replace(/\*\*([^*]+)\*\*/g, "$1")
     .replace(/`([^`]+)`/g, "$1");
-}
-
-function cleanChapterTitle(raw) {
-  return String(raw || "").replace(/^(第\s*\d+\s*章)\s*/, "$1 ");
 }
 
 function resolveThemeColor(raw) {
@@ -1483,7 +1499,10 @@ const actions = {
     return false;
   },
   async pasteImage(dataUrl) {
-    const out = await apiPost("/api/asset/paste", { contentBase64: dataUrl });
+    const payloadUrl = runtimeCapabilities.firestoreEnabled
+      ? await compressImageDataUrl(dataUrl, Math.min(550, runtimeCapabilities.maxCloudPasteKb - 60) * 1024)
+      : dataUrl;
+    const out = await apiPost("/api/asset/paste", { contentBase64: payloadUrl });
     if (out.ok && out.url) return out.url;
     throw new Error(out.error || "图片上传失败");
   },
@@ -1613,13 +1632,24 @@ const actions = {
     if (icon) icon.classList.add("spinning");
     try {
       const res = await fetch("/api/sync", { cache: "no-store" });
-      if (!res.ok) throw new Error("sync failed");
+      if (res.status === 401) {
+        await ensureAuthenticated(true);
+        toast("✓ 会话已重新解锁，请再次点击同步");
+        return;
+      }
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
       appData = await res.json();
+      if (appData.capabilities) applyRuntimeCapabilities(appData.capabilities);
       renderCurrentView({ preserveScroll: true });
       const pdfCount = appData.notes.filter((d) => d.kind === "downloads_pdf" || d.kind === "downloads_auto_pdf").length;
-      toast(`✓ 同步完成：${appData.nodes.length} 篇知识笔记 · ${appData.notes.length} 份原稿（含 ${pdfCount} 份 Downloads PDF）`);
-    } catch {
-      toast("同步失败，请确认本地服务正在运行");
+      const prefix = runtimeCapabilities.cloudMode ? "云端同步完成" : "同步完成";
+      toast(`✓ ${prefix}：${appData.nodes.length} 篇知识笔记 · ${appData.notes.length} 份原稿（含 ${pdfCount} 份 PDF）`);
+    } catch (err) {
+      toast(
+        runtimeCapabilities.cloudMode
+          ? `云端同步失败：${err?.message || "请检查网络连接"}`
+          : "同步失败，请确认本地服务正在运行"
+      );
     } finally {
       if (icon) setTimeout(() => icon.classList.remove("spinning"), 420);
     }
@@ -1883,16 +1913,31 @@ function initImportModal() {
   });
 }
 
-/* ==================== Boot (with Optional Multi-Device Password Gate) ==================== */
+/* ==================== Boot (Zero-401 Auth Check, Modal Focus Traps & PWA SW) ==================== */
 let pendingAuthPromise = null;
+function setAuthLocked(locked) {
+  document.body.classList.toggle("is-auth-locked", Boolean(locked));
+  const nav = document.getElementById("topnav-wrap");
+  const main = document.getElementById("main-stage");
+  if (nav) nav.inert = Boolean(locked);
+  if (main) main.inert = Boolean(locked);
+}
+
 async function ensureAuthenticated(forcePrompt = false) {
   if (pendingAuthPromise) return pendingAuthPromise;
   if (!forcePrompt) {
     try {
       const r = await fetch("/api/auth/status", { cache: "no-store" });
-      if (!r.ok) return true;
-      const st = await r.json();
-      if (!st.authRequired || st.authenticated) return true;
+      if (r.ok) {
+        const st = await r.json();
+        if (st.capabilities) applyRuntimeCapabilities(st.capabilities);
+        if (!st.authRequired || st.authenticated) {
+          setAuthLocked(false);
+          return true;
+        }
+      } else {
+        return true;
+      }
     } catch {
       return true;
     }
@@ -1904,6 +1949,8 @@ async function ensureAuthenticated(forcePrompt = false) {
     const pwdInput = document.getElementById("auth-password-input");
     const errEl = document.getElementById("auth-error-msg");
     if (!authModal || !authForm) { pendingAuthPromise = null; resolve(true); return; }
+    bindModalFocusTrap(authModal);
+    setAuthLocked(true);
     authModal.hidden = false;
     setTimeout(() => pwdInput?.focus(), 40);
     authForm.onsubmit = async (e) => {
@@ -1913,6 +1960,7 @@ async function ensureAuthenticated(forcePrompt = false) {
         await apiPost("/api/auth/login", { password: pwdInput?.value || "" });
         if (pwdInput) pwdInput.value = "";
         authModal.hidden = true;
+        setAuthLocked(false);
         pendingAuthPromise = null;
         resolve(true);
       } catch (err) {
@@ -1927,7 +1975,19 @@ async function ensureAuthenticated(forcePrompt = false) {
 }
 
 async function boot() {
+  // Bind keyboard focus traps across all modal overlays
+  ["auth-modal", "search-modal", "create-modal", "import-modal", "capture-modal", "lightbox-modal"].forEach((id) => {
+    bindModalFocusTrap(document.getElementById(id));
+  });
+
+  // Register lightweight static-shell Service Worker for PWA offline speed
+  if ("serviceWorker" in navigator) {
+    navigator.serviceWorker.register("/sw.js").catch(() => {});
+  }
+
   try {
+    // Check auth status first to avoid spurious 401 console errors on /api/bootstrap
+    await ensureAuthenticated(false);
     let res = await fetch("/api/bootstrap");
     if (res.status === 401) {
       await ensureAuthenticated(true);
@@ -1935,7 +1995,9 @@ async function boot() {
     }
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
     appData = await res.json();
+    if (appData.capabilities) applyRuntimeCapabilities(appData.capabilities);
   } catch (err) {
+    setAuthLocked(false);
     const root = document.getElementById("view-root");
     if (root) {
       root.innerHTML = `<div class="container-wide"><div class="paper-panel" style="color:var(--rose);"><strong>无法连接学习服务</strong><p style="margin:8px 0 0;color:var(--ink-secondary);">请检查网络连接或确认服务已启动后刷新页面（${escapeHtml(err?.message || "网络不可达")}）。</p></div></div>`;

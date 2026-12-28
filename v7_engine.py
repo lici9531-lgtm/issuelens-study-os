@@ -23,8 +23,10 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
+from zoneinfo import ZoneInfo
 
 ROOT_DIR = Path(__file__).resolve().parent
 STORAGE_DIR = ROOT_DIR / "storage"
@@ -39,8 +41,25 @@ _CACHED_SESSION_SECRET: bytes | None = None
 
 _LOGIN_RL_LOCK = threading.Lock()
 _LOGIN_FAILURES: dict[str, list[float]] = {}
+_GLOBAL_LOGIN_FAILURES: list[float] = []
 LOGIN_MAX_ATTEMPTS = 10
+GLOBAL_LOGIN_MAX_ATTEMPTS = 40
 LOGIN_WINDOW_SECONDS = 300
+
+_REVOKED_LOCK = threading.Lock()
+_REVOKED_TOKENS: dict[str, int] = {}  # token -> expiry unix ts
+
+
+def get_app_tz():
+    tz_name = os.environ.get("ISSUELENS_TZ", "Asia/Shanghai").strip() or "Asia/Shanghai"
+    try:
+        return ZoneInfo(tz_name)
+    except Exception:
+        return timezone(timedelta(hours=8))
+
+
+def now_local() -> datetime:
+    return datetime.now(get_app_tz())
 
 
 def _get_session_secret() -> bytes:
@@ -93,10 +112,14 @@ def is_auth_enabled() -> bool:
 
 
 def check_login_rate_limit(client_ip: str) -> bool:
-    """Return True if login attempt is allowed, False if throttled."""
+    """Return True if login attempt is allowed (both per-IP and global window), False if throttled."""
+    global _GLOBAL_LOGIN_FAILURES
     now = time.time()
     cutoff = now - LOGIN_WINDOW_SECONDS
     with _LOGIN_RL_LOCK:
+        _GLOBAL_LOGIN_FAILURES = [t for t in _GLOBAL_LOGIN_FAILURES if t >= cutoff]
+        if len(_GLOBAL_LOGIN_FAILURES) >= GLOBAL_LOGIN_MAX_ATTEMPTS:
+            return False
         hits = [t for t in _LOGIN_FAILURES.get(client_ip, []) if t >= cutoff]
         if hits:
             _LOGIN_FAILURES[client_ip] = hits
@@ -106,9 +129,12 @@ def check_login_rate_limit(client_ip: str) -> bool:
 
 
 def record_login_failure(client_ip: str) -> None:
+    global _GLOBAL_LOGIN_FAILURES
     now = time.time()
     cutoff = now - LOGIN_WINDOW_SECONDS
     with _LOGIN_RL_LOCK:
+        _GLOBAL_LOGIN_FAILURES = [t for t in _GLOBAL_LOGIN_FAILURES if t >= cutoff]
+        _GLOBAL_LOGIN_FAILURES.append(now)
         hits = [t for t in _LOGIN_FAILURES.get(client_ip, []) if t >= cutoff]
         hits.append(now)
         _LOGIN_FAILURES[client_ip] = hits
@@ -120,20 +146,59 @@ def clear_login_failures(client_ip: str) -> None:
 
 
 def make_session_token(ttl_seconds: int = 86400 * 14) -> str:
-    exp = str(int(time.time()) + ttl_seconds)
-    sig = hmac.new(_get_session_secret(), exp.encode("utf-8"), hashlib.sha256).hexdigest()
-    return f"{exp}.{sig}"
+    now = int(time.time())
+    exp = str(now + ttl_seconds)
+    nonce = secrets.token_hex(6)
+    payload = f"{exp}.{nonce}"
+    sig = hmac.new(_get_session_secret(), payload.encode("utf-8"), hashlib.sha256).hexdigest()
+    return f"{payload}.{sig}"
+
+
+def revoke_session_token(token: str) -> None:
+    """Revoke a session cookie token server-side until its expiry."""
+    t = str(token or "").strip()
+    if not t:
+        return
+    now = int(time.time())
+    exp = now + 86400 * 14
+    parts = t.split(".")
+    if parts and parts[0].isdigit():
+        exp = max(now, int(parts[0]))
+    with _REVOKED_LOCK:
+        for k in [k for k, v in _REVOKED_TOKENS.items() if v < now]:
+            _REVOKED_TOKENS.pop(k, None)
+        _REVOKED_TOKENS[t] = exp
+
+
+def extract_session_cookie(headers: Any) -> str:
+    cookie_hdr = str(headers.get("Cookie", "") or "")
+    for part in cookie_hdr.split(";"):
+        k, _, v = part.strip().partition("=")
+        if k == "issuelens_auth":
+            return v.strip()
+    return ""
 
 
 def verify_session_token(token: str) -> bool:
     if not token or "." not in token:
         return False
-    exp_str, sig = token.split(".", 1)
+    with _REVOKED_LOCK:
+        if token in _REVOKED_TOKENS:
+            return False
+    parts = token.split(".")
+    if len(parts) == 3:
+        exp_str, nonce, sig = parts
+        signed_payload = f"{exp_str}.{nonce}"
+    elif len(parts) == 2:
+        exp_str, sig = parts
+        signed_payload = exp_str
+    else:
+        return False
     if not exp_str.isdigit():
         return False
     if int(exp_str) < int(time.time()):
         return False
-    expected = hmac.new(_get_session_secret(), exp_str.encode("utf-8"), hashlib.sha256).hexdigest()
+    expected = hmac.new(_get_session_secret(), signed_payload.encode("utf-8"), hashlib.sha256).hexdigest()
     return hmac.compare_digest(sig, expected)
 
 
@@ -157,16 +222,16 @@ def check_request_auth(headers: Any) -> bool:
     auth_hdr = str(headers.get("Authorization", "") or "").strip()
     if auth_hdr.lower().startswith("bearer "):
         supplied = auth_hdr[7:].strip()
-        if tok and hmac.compare_digest(supplied, tok):
-            return True
-        if pwd and hmac.compare_digest(supplied, pwd):
+        # Strict separation: when ISSUELENS_TOKEN is configured, Bearer MUST match ISSUELENS_TOKEN
+        if tok:
+            if hmac.compare_digest(supplied, tok):
+                return True
+        elif pwd and hmac.compare_digest(supplied, pwd):
             return True
 
-    cookie_hdr = str(headers.get("Cookie", "") or "")
-    for part in cookie_hdr.split(";"):
-        k, _, v = part.strip().partition("=")
-        if k == "issuelens_auth" and verify_session_token(v.strip()):
-            return True
+    cookie_tok = extract_session_cookie(headers)
+    if cookie_tok and verify_session_token(cookie_tok):
+        return True
     return False
 
 
@@ -631,10 +696,11 @@ def build_markdown_export(bootstrap: dict[str, Any], week: str | None = None) ->
         or n.get("hasAppendedNotes")
     ]
 
+    ts_label = now_local().strftime("%Y-%m-%d %H:%M")
     heading = (
-        f"# IssueLens {target_week} 精准周复盘手册（导出时间：{time.strftime('%Y-%m-%d %H:%M')}）"
+        f"# IssueLens {target_week} 精准周复盘手册（导出时间：{ts_label}）"
         if target_week
-        else f"# IssueLens 个人面试复盘总手册（导出时间：{time.strftime('%Y-%m-%d %H:%M')}）"
+        else f"# IssueLens 个人面试复盘总手册（导出时间：{ts_label}）"
     )
     lines = [
         heading,

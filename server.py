@@ -28,6 +28,7 @@ import math
 import mimetypes
 import os
 import re
+import shutil
 import subprocess
 import tempfile
 import threading
@@ -43,7 +44,18 @@ except ImportError:
     Image = None  # Pure-stdlib Cloud Run Starter Tier fallback
 
 from acp_bridge import ACP_BRIDGE, is_local_acp_allowed
-from cloud_store import is_firestore_enabled, load_firestore_state, save_firestore_state
+from cloud_store import (
+    FirestorePersistenceError,
+    MAX_FIRESTORE_ASSET_RAW_BYTES,
+    invalidate_state_cache,
+    is_firestore_enabled,
+    load_firestore_asset,
+    load_firestore_imported_text,
+    load_firestore_state,
+    save_firestore_asset,
+    save_firestore_imported_text,
+    save_firestore_state,
+)
 from knowledge_content import get_rich_note, pick_svg_diagram
 from knowledge_deep_v3 import ARCHITECTURE_LAYERS, ensure_v3_defaults_for_custom
 from knowledge_market_gaps import get_market_gap_nodes, infer_interview_freq
@@ -54,13 +66,16 @@ from v7_engine import (
     check_login_rate_limit,
     check_request_auth,
     clear_login_failures,
+    extract_session_cookie,
     is_auth_enabled,
     is_safe_web_image_path,
     load_ai_settings,
     make_session_token,
     mask_api_key,
+    now_local,
     parse_chat_markdown,
     record_login_failure,
+    revoke_session_token,
     sanitize_blind_drill,
     sanitize_code_diff,
     save_ai_settings,
@@ -113,10 +128,10 @@ DOWNLOADS_TEXTBOOK_PDFS = [
         "badge": "Downloads PDF · 19页",
         "extractText": STORAGE_DIR / "pdf_extract" / "pdf1" / "text.txt",
         "figures": [
-            {"src": "./assets/pdf_figs/btree-backtable.png", "caption": "图 1：B+Tree 矮胖三层结构与同表回表 vs 覆盖索引"},
-            {"src": "./assets/pdf_figs/sql-exec-order.png", "caption": "图 2：SQL 逻辑执行顺序 7 步流水线与 Top-N 避坑"},
-            {"src": "./assets/pdf_figs/pg-fts-trgm-arch.png", "caption": "图 3：PostgreSQL 全文检索（FTS+GIN）与 pg_trgm 协同架构"},
-            {"src": "./assets/pdf_figs/embedding-hybrid-pipeline.png", "caption": "图 4：文本 Embedding 语义距离度量与混合检索演进链路"},
+            {"src": "./assets/pdf_figs/btree-backtable.webp", "caption": "图 1：B+Tree 矮胖三层结构与同表回表 vs 覆盖索引"},
+            {"src": "./assets/pdf_figs/sql-exec-order.webp", "caption": "图 2：SQL 逻辑执行顺序 7 步流水线与 Top-N 避坑"},
+            {"src": "./assets/pdf_figs/pg-fts-trgm-arch.webp", "caption": "图 3：PostgreSQL 全文检索（FTS+GIN）与 pg_trgm 协同架构"},
+            {"src": "./assets/pdf_figs/embedding-hybrid-pipeline.webp", "caption": "图 4：文本 Embedding 语义距离度量与混合检索演进链路"},
         ],
     },
     {
@@ -126,10 +141,10 @@ DOWNLOADS_TEXTBOOK_PDFS = [
         "badge": "Downloads PDF · 8页",
         "extractText": STORAGE_DIR / "pdf_extract" / "pdf2" / "text.txt",
         "figures": [
-            {"src": "./assets/pdf_figs/bm25-vs-tsrank.png", "caption": "图 1：BM25 三大维度与 PG 原生 ts_rank 三大短板对比"},
-            {"src": "./assets/pdf_figs/vector-metrics-2d.png", "caption": "图 2：2D 手算示例 —— 未归一化点积翻车 vs 余弦/L2"},
-            {"src": "./assets/pdf_figs/pgvector-model-upgrade.png", "caption": "图 3：同维度换 Embedding 模型风险与 4 步无痛升级"},
-            {"src": "./assets/pdf_figs/exact-vs-hnsw.png", "caption": "图 4：5.8k Exact Scan (22.9 MiB) vs 100万 HNSW (3.81 GiB)"},
+            {"src": "./assets/pdf_figs/bm25-vs-tsrank.webp", "caption": "图 1：BM25 三大维度与 PG 原生 ts_rank 三大短板对比"},
+            {"src": "./assets/pdf_figs/vector-metrics-2d.webp", "caption": "图 2：2D 手算示例 —— 未归一化点积翻车 vs 余弦/L2"},
+            {"src": "./assets/pdf_figs/pgvector-model-upgrade.webp", "caption": "图 3：同维度换 Embedding 模型风险与 4 步无痛升级"},
+            {"src": "./assets/pdf_figs/exact-vs-hnsw.webp", "caption": "图 4：5.8k Exact Scan (22.9 MiB) vs 100万 HNSW (3.81 GiB)"},
         ],
     },
     {
@@ -139,10 +154,10 @@ DOWNLOADS_TEXTBOOK_PDFS = [
         "badge": "Downloads PDF · 9页",
         "extractText": STORAGE_DIR / "pdf_extract" / "pdf3" / "text.txt",
         "figures": [
-            {"src": "./assets/pdf_figs/btree-3layer.png", "caption": "图 1：B+Tree 三层矮胖结构与叶子双向链表"},
-            {"src": "./assets/pdf_figs/inverted-index-merge.png", "caption": "图 2：倒排索引 Term → Posting List 与双指针归并求交集"},
-            {"src": "./assets/pdf_figs/fts-vs-trgm-flow.png", "caption": "图 3：PostgreSQL 全文检索 vs pg_trgm 流程对比"},
-            {"src": "./assets/pdf_figs/bm25-3-dims.png", "caption": "图 4：BM25 词频饱和度、全库 IDF 与文档长度归一化"},
+            {"src": "./assets/pdf_figs/btree-3layer.webp", "caption": "图 1：B+Tree 三层矮胖结构与叶子双向链表"},
+            {"src": "./assets/pdf_figs/inverted-index-merge.webp", "caption": "图 2：倒排索引 Term → Posting List 与双指针归并求交集"},
+            {"src": "./assets/pdf_figs/fts-vs-trgm-flow.webp", "caption": "图 3：PostgreSQL 全文检索 vs pg_trgm 流程对比"},
+            {"src": "./assets/pdf_figs/bm25-3-dims.webp", "caption": "图 4：BM25 词频饱和度、全库 IDF 与文档长度归一化"},
         ],
     },
 ]
@@ -173,7 +188,35 @@ def _detect_image_header(data: bytes) -> tuple[str, int, int] | None:
     return None
 
 
-def load_user_state() -> dict[str, Any]:
+_CACHE_LOCK = threading.RLock()
+_CATALOG_CACHE: tuple[tuple[str, int], dict[str, Any]] | None = None
+_BOOTSTRAP_CACHE: tuple[bytes, bytes, str] | None = None  # (raw_json, gzip_json, etag)
+
+
+def is_cloud_run() -> bool:
+    return bool(os.environ.get("K_SERVICE", "").strip())
+
+
+def is_pdf_extract_available() -> bool:
+    return bool(shutil.which("pdftotext"))
+
+
+def get_runtime_capabilities() -> dict[str, Any]:
+    return {
+        "cloudMode": is_cloud_run(),
+        "firestoreEnabled": is_firestore_enabled(),
+        "pdfExtractAvailable": is_pdf_extract_available(),
+        "maxCloudPasteKb": MAX_FIRESTORE_ASSET_RAW_BYTES // 1024,
+    }
+
+
+def invalidate_bootstrap_cache() -> None:
+    global _BOOTSTRAP_CACHE
+    with _CACHE_LOCK:
+        _BOOTSTRAP_CACHE = None
+
+
+def load_user_state(*, force_refresh: bool = False) -> dict[str, Any]:
     default = {
         "nodeOverrides": {},
         "customNodes": [],
@@ -188,7 +231,7 @@ def load_user_state() -> dict[str, Any]:
     with STATE_LOCK:
         data: dict[str, Any] | None = None
         if is_firestore_enabled():
-            data = load_firestore_state()
+            data = load_firestore_state(force_refresh=force_refresh)
         if data is None and STATE_FILE.exists():
             try:
                 loaded = json.loads(STATE_FILE.read_text(encoding="utf-8"))
@@ -205,7 +248,7 @@ def load_user_state() -> dict[str, Any]:
 
 
 def _bump_activity(state: dict[str, Any], amount: int = 1) -> None:
-    day = time.strftime("%Y-%m-%d")
+    day = now_local().strftime("%Y-%m-%d")
     act = state.setdefault("studyActivity", {})
     prev = act.get(day, 0)
     act[day] = (prev if isinstance(prev, int) else 0) + max(1, amount)
@@ -240,13 +283,13 @@ def collect_real_activity_heatmap(user_activity: dict[str, Any]) -> dict[str, in
                 day = m.group(1)
                 merged[day] = merged.get(day, 0) + 3
             else:
-                day = time.strftime("%Y-%m-%d", time.localtime(md.stat().st_mtime))
+                day = now_local().fromtimestamp(md.stat().st_mtime, tz=now_local().tzinfo).strftime("%Y-%m-%d")
                 merged[day] = merged.get(day, 0) + 1
     if DOWNLOADS_DIR.exists():
         for pdf in DOWNLOADS_TEXTBOOK_PDFS:
             fp = DOWNLOADS_DIR / pdf["filename"]
             if fp.exists():
-                day = time.strftime("%Y-%m-%d", time.localtime(fp.stat().st_mtime))
+                day = now_local().fromtimestamp(fp.stat().st_mtime, tz=now_local().tzinfo).strftime("%Y-%m-%d")
                 merged[day] = merged.get(day, 0) + 2
     for day, cnt in (user_activity or {}).items():
         if isinstance(day, str) and re.fullmatch(r"20\d{2}-\d{2}-\d{2}", day) and isinstance(cnt, int) and cnt > 0:
@@ -258,7 +301,10 @@ def save_user_state(state: dict[str, Any]) -> None:
     payload = json.dumps(state, ensure_ascii=False, indent=2)
     with STATE_LOCK:
         if is_firestore_enabled():
-            save_firestore_state(state)
+            ok = save_firestore_state(state)
+            if not ok:
+                raise FirestorePersistenceError("云端 Firestore 写入未确认，请稍后重试")
+        invalidate_bootstrap_cache()
         fd, tmp_name = tempfile.mkstemp(prefix="user_state_", suffix=".tmp", dir=str(STORAGE_DIR))
         try:
             with os.fdopen(fd, "w", encoding="utf-8") as f:
@@ -325,9 +371,15 @@ def split_text_into_sections(title: str, text: str, max_sections: int = 6) -> li
 
 
 def parse_master_catalog() -> dict[str, Any]:
+    global _CATALOG_CACHE
     catalog_path = STUDY_DIR / "知识点目录" / "00-知识点总目录.md"
     if not catalog_path.exists():
         return {"parts": [], "chapters": [], "nodes": []}
+
+    cache_key = (str(catalog_path.resolve()), catalog_path.stat().st_mtime_ns)
+    with _CACHE_LOCK:
+        if _CATALOG_CACHE is not None and _CATALOG_CACHE[0] == cache_key:
+            return copy.deepcopy(_CATALOG_CACHE[1])
 
     text = catalog_path.read_text(encoding="utf-8")
     parts: list[dict[str, Any]] = []
@@ -449,7 +501,10 @@ def parse_master_catalog() -> dict[str, Any]:
             nodes.append(gap)
             existing_ids.add(gap["id"])
 
-    return {"parts": parts, "chapters": chapters, "nodes": nodes}
+    result = {"parts": parts, "chapters": chapters, "nodes": nodes}
+    with _CACHE_LOCK:
+        _CATALOG_CACHE = (cache_key, result)
+    return copy.deepcopy(result)
 
 
 def parse_progress_status() -> dict[str, Any]:
@@ -717,35 +772,37 @@ def apply_overrides_to_node(node: dict[str, Any], ov: dict[str, Any]) -> None:
         node["rich"]["blindDrill"] = ov["extraDrill"]
 
 
-def build_bootstrap_payload() -> dict[str, Any]:
+_DEFAULT_HOT100_BASELINE = {
+    "W01-1 两数之和": "blind_ac",
+    "W01-49 字母异位词分组": "blind_ac",
+    "W01-128 最长连续序列": "blind_ac",
+    "W01-283 移动零": "blind_ac",
+    "W01-11 盛最多水的容器": "blind_ac",
+    "W01-15 三数之和": "blind_ac",
+    "W01-560 和为 K 的子数组": "blind_ac",
+    "W01-189 轮转数组": "blind_ac",
+    "W01-238 除自身以外数组的乘积": "blind_ac",
+    "W02-3 无重复字符的最长子串": "reviewed",
+    "W02-438 字母异位词": "reviewed",
+    "W02-160 相交链表": "blind_ac",
+    "W02-206 反转链表": "blind_ac",
+    "W02-21 合并有序链表": "blind_ac",
+    "W02-141/142 环形链表 I/II": "reviewed",
+}
+
+
+def build_bootstrap_payload(*, force_refresh: bool = False) -> dict[str, Any]:
     with STATE_LOCK:
-        state = load_user_state()
-        hot100_state = state.get("hot100", {})
-        if not hot100_state:
-            hot100_state = {
-                "W01-1 两数之和": "blind_ac",
-                "W01-49 字母异位词分组": "blind_ac",
-                "W01-128 最长连续序列": "blind_ac",
-                "W01-283 移动零": "blind_ac",
-                "W01-11 盛最多水的容器": "blind_ac",
-                "W01-15 三数之和": "blind_ac",
-                "W01-560 和为 K 的子数组": "blind_ac",
-                "W01-189 轮转数组": "blind_ac",
-                "W01-238 除自身以外数组的乘积": "blind_ac",
-                "W02-3 无重复字符的最长子串": "reviewed",
-                "W02-438 字母异位词": "reviewed",
-                "W02-160 相交链表": "blind_ac",
-                "W02-206 反转链表": "blind_ac",
-                "W02-21 合并有序链表": "blind_ac",
-                "W02-141/142 环形链表 I/II": "reviewed",
-            }
-            state["hot100"] = hot100_state
-            save_user_state(state)
-        elif "W02-141/142 环形链表 I/I" in hot100_state and "W02-141/142 环形链表 I/II" not in hot100_state:
-            hot100_state["W02-141/142 环形链表 I/II"] = hot100_state.pop("W02-141/142 环形链表 I/I")
-            state["hot100"] = hot100_state
-            save_user_state(state)
+        state = load_user_state(force_refresh=force_refresh)
         state_snap = copy.deepcopy(state)
+
+    # Pure read path (no GET write side-effects): populate Hot 100 baseline in memory only
+    hot100_state = state_snap.get("hot100", {})
+    if not hot100_state:
+        hot100_state = dict(_DEFAULT_HOT100_BASELINE)
+        state_snap["hot100"] = hot100_state
+    elif "W02-141/142 环形链表 I/I" in hot100_state and "W02-141/142 环形链表 I/II" not in hot100_state:
+        hot100_state["W02-141/142 环形链表 I/II"] = hot100_state.pop("W02-141/142 环形链表 I/I")
 
     catalog = parse_master_catalog()
     overrides = state_snap.get("nodeOverrides", {})
@@ -771,7 +828,8 @@ def build_bootstrap_payload() -> dict[str, Any]:
     notes_index = index_all_library_docs(state_snap)
 
     return {
-        "sourceDir": str(STUDY_DIR),
+        "sourceMode": "cloud" if is_cloud_run() else "local",
+        "capabilities": get_runtime_capabilities(),
         "parts": catalog["parts"],
         "chapters": catalog["chapters"],
         "nodes": all_nodes,
@@ -789,6 +847,24 @@ def build_bootstrap_payload() -> dict[str, Any]:
         "studyActivity": collect_real_activity_heatmap(state_snap.get("studyActivity", {})),
         "srsReviews": state_snap.get("srsReviews", {}),
     }
+
+
+def get_cached_bootstrap_response(*, force_refresh: bool = False) -> tuple[bytes, bytes, str]:
+    """Return (raw_json_bytes, gzip_json_bytes, etag) with fast in-memory caching."""
+    global _BOOTSTRAP_CACHE
+    if force_refresh:
+        invalidate_state_cache()
+        invalidate_bootstrap_cache()
+    with _CACHE_LOCK:
+        if _BOOTSTRAP_CACHE is not None and not force_refresh:
+            return _BOOTSTRAP_CACHE
+    payload = build_bootstrap_payload(force_refresh=force_refresh)
+    raw = json.dumps(payload, ensure_ascii=False).encode("utf-8")
+    gz = gzip.compress(raw, compresslevel=5)
+    etag = f'"{hashlib.sha256(raw).hexdigest()[:24]}"'
+    with _CACHE_LOCK:
+        _BOOTSTRAP_CACHE = (raw, gz, etag)
+    return raw, gz, etag
 
 
 def default_chapter_fallback() -> dict[str, Any]:
@@ -811,6 +887,11 @@ def ingest_uploaded_file(body: dict[str, Any], state: dict[str, Any]) -> tuple[d
     suffix = Path(filename).suffix.lower()
     if not filename or suffix not in ALLOWED_IMPORT_EXTS:
         return {"error": f"仅支持导入 {', '.join(sorted(ALLOWED_IMPORT_EXTS))} 文件"}, 400
+
+    if suffix == ".pdf" and not is_pdf_extract_available():
+        return {
+            "error": "当前云端轻量运行时不含 PDF 解析引擎（poppler-utils），请导入 .md / .markdown / .txt；教材 PDF 请在本机运行 scripts/bundle_for_cloud.py 后同步部署"
+        }, 400
 
     content_b64 = str(body.get("contentBase64", "")).strip()
     if "," in content_b64 and content_b64.startswith("data:"):
@@ -853,6 +934,8 @@ def ingest_uploaded_file(body: dict[str, Any], state: dict[str, Any]) -> tuple[d
         figures = filter_extracted_pngs(img_dir, slug, filename)
     else:
         extracted_text = raw_bytes.decode("utf-8", errors="ignore")
+        if is_firestore_enabled():
+            save_firestore_imported_text(slug, filename, extracted_text)
 
     title = Path(filename).stem
     doc_entry = {
@@ -864,8 +947,9 @@ def ingest_uploaded_file(body: dict[str, Any], state: dict[str, Any]) -> tuple[d
         "sizeKb": round(len(raw_bytes) / 1024, 1),
         "textFile": str(IMPORTED_DOCS_DIR / f"{slug}.txt") if suffix == ".pdf" else str(saved_file),
         "rawFile": str(saved_file),
+        "cloudText": bool(is_firestore_enabled() and suffix != ".pdf"),
         "figures": figures,
-        "mtime": time.strftime("%Y-%m-%d"),
+        "mtime": now_local().strftime("%Y-%m-%d"),
     }
     state.setdefault("importedDocs", []).insert(0, doc_entry)
 
@@ -978,6 +1062,23 @@ class StudyHandbookHandler(BaseHTTPRequestHandler):
         candidates = [c.strip() for c in inm.split(",")]
         return etag in candidates or f"W/{etag}" in candidates or etag.removeprefix("W/") in [c.removeprefix("W/") for c in candidates]
 
+    def _send_security_headers(self, *, is_html: bool = False, is_svg: bool = False) -> None:
+        self.send_header("X-Content-Type-Options", "nosniff")
+        self.send_header("X-Frame-Options", "DENY")
+        self.send_header("Referrer-Policy", "strict-origin-when-cross-origin")
+        self.send_header("Permissions-Policy", "camera=(), geolocation=(), payment=(), usb=(), microphone=(self)")
+        if self._is_https_request():
+            self.send_header("Strict-Transport-Security", "max-age=31536000; includeSubDomains")
+        if is_svg:
+            self.send_header("Content-Security-Policy", "default-src 'none'; sandbox")
+        elif is_html:
+            self.send_header(
+                "Content-Security-Policy",
+                "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; "
+                "img-src 'self' data: blob:; font-src 'self' data:; connect-src 'self'; "
+                "frame-ancestors 'none'; base-uri 'self'; form-action 'self'",
+            )
+
     def _send_bytes(
         self,
         raw: bytes,
@@ -986,19 +1087,26 @@ class StudyHandbookHandler(BaseHTTPRequestHandler):
         cache_control: str = "no-store",
         etag: str | None = None,
         extra_headers: dict[str, str] | None = None,
+        precompressed_gzip: bytes | None = None,
     ) -> None:
+        is_html = content_type.lower().startswith("text/html")
+        is_svg = content_type.lower().startswith("image/svg+xml")
         if status == 200 and etag and self._matches_etag(etag):
             self.send_response(304)
             self.send_header("ETag", etag)
             self.send_header("Cache-Control", cache_control)
             self.send_header("Vary", "Accept-Encoding")
+            self._send_security_headers(is_html=is_html, is_svg=is_svg)
             self.send_header("Content-Length", "0")
             self.end_headers()
             return
 
         compressible = any(content_type.lower().startswith(p) for p in self._COMPRESSIBLE_PREFIXES)
-        use_gzip = compressible and len(raw) >= 512 and self._accepts_gzip()
-        payload = gzip.compress(raw, compresslevel=5) if use_gzip else raw
+        use_gzip = compressible and (precompressed_gzip is not None or len(raw) >= 512) and self._accepts_gzip()
+        if use_gzip:
+            payload = precompressed_gzip if precompressed_gzip is not None else gzip.compress(raw, compresslevel=5)
+        else:
+            payload = raw
 
         self.send_response(status)
         self.send_header("Content-Type", content_type)
@@ -1010,8 +1118,10 @@ class StudyHandbookHandler(BaseHTTPRequestHandler):
             self.send_header("Vary", "Accept-Encoding")
         if use_gzip:
             self.send_header("Content-Encoding", "gzip")
+        self._send_security_headers(is_html=is_html, is_svg=is_svg)
         for k, v in (extra_headers or {}).items():
-            self.send_header(k, v)
+            if k.lower() != "x-content-type-options":
+                self.send_header(k, v)
         self.end_headers()
         self.wfile.write(payload)
 
@@ -1038,8 +1148,25 @@ class StudyHandbookHandler(BaseHTTPRequestHandler):
     def _client_ip(self) -> str:
         xff = str(self.headers.get("X-Forwarded-For", "") or "")
         if xff:
-            return xff.split(",")[0].strip()[:64]
+            parts = [p.strip() for p in xff.split(",") if p.strip()]
+            if parts:
+                # Google Cloud Run GFE appends the real client IP on the right; taking parts[-1] prevents XFF spoofing
+                return (parts[-1] if is_cloud_run() else parts[0])[:64]
         return str(self.client_address[0]) if self.client_address else "unknown"
+
+    def _enforce_post_csrf(self) -> bool:
+        ct_hdr = str(self.headers.get("Content-Type", "") or "").lower()
+        if not ct_hdr.startswith("application/json"):
+            self._send_json({"error": "Content-Type must be application/json"}, 415)
+            return False
+        origin = str(self.headers.get("Origin", "") or "").strip()
+        host = str(self.headers.get("Host", "") or "").strip().lower()
+        if origin and host:
+            origin_host = (urllib.parse.urlparse(origin).netloc or "").lower()
+            if origin_host and origin_host != host:
+                self._send_json({"error": "Cross-origin POST rejected"}, 403)
+                return False
+        return True
 
     def _send_json(self, data: Any, status: int = 200, cache_control: str = "no-store", use_etag: bool = False) -> None:
         raw = json.dumps(data, ensure_ascii=False).encode("utf-8")
@@ -1081,6 +1208,7 @@ class StudyHandbookHandler(BaseHTTPRequestHandler):
             self._send_json({
                 "authRequired": is_auth_enabled(),
                 "authenticated": check_request_auth(self.headers),
+                "capabilities": get_runtime_capabilities(),
             })
             return
 
@@ -1101,6 +1229,8 @@ class StudyHandbookHandler(BaseHTTPRequestHandler):
                 "model": cfg["model"],
                 "maskedKey": mask_api_key(cfg["apiKey"]),
                 "authRequired": is_auth_enabled(),
+                "cloudMode": is_cloud_run(),
+                "envConfigured": bool(os.environ.get("ISSUELENS_AI_KEY", "").strip()),
             })
             return
 
@@ -1116,20 +1246,29 @@ class StudyHandbookHandler(BaseHTTPRequestHandler):
                 return
             week_filter = None if raw_week == "ALL" else raw_week
             md = build_markdown_export(bootstrap, week=week_filter).encode("utf-8")
-            date_tag = time.strftime("%Y%m%d")
+            date_tag = now_local().strftime("%Y%m%d")
             fname = f"IssueLens-{week_filter}-weekly-review-{date_tag}.md" if week_filter else f"IssueLens-interview-handbook-{date_tag}.md"
-            self.send_response(200)
-            self.send_header("Content-Type", "text/markdown; charset=utf-8")
-            self.send_header("Content-Disposition", f'attachment; filename="{fname}"')
-            self.send_header("Content-Length", str(len(md)))
-            self.send_header("Cache-Control", "no-store")
-            self.end_headers()
-            self.wfile.write(md)
+            self._send_bytes(
+                md,
+                "text/markdown; charset=utf-8",
+                status=200,
+                cache_control="no-store",
+                extra_headers={"Content-Disposition": f'attachment; filename="{fname}"'},
+            )
             return
 
         if route in ("/api/bootstrap", "/api/sync"):
-            cc = "private, no-cache" if route == "/api/bootstrap" else "no-store"
-            self._send_json(build_bootstrap_payload(), cache_control=cc, use_etag=(route == "/api/bootstrap"))
+            is_sync = route == "/api/sync"
+            raw, gz, etag = get_cached_bootstrap_response(force_refresh=is_sync)
+            cc = "no-store" if is_sync else "private, no-cache"
+            self._send_bytes(
+                raw,
+                "application/json; charset=utf-8",
+                status=200,
+                cache_control=cc,
+                etag=None if is_sync else etag,
+                precompressed_gzip=gz,
+            )
             return
 
         if route == "/api/note":
@@ -1186,6 +1325,10 @@ class StudyHandbookHandler(BaseHTTPRequestHandler):
             if imp:
                 tf = safe_confined_path(IMPORTED_DOCS_DIR, imp.get("textFile", ""))
                 txt = tf.read_text(encoding="utf-8", errors="ignore") if tf else ""
+                if not txt and is_firestore_enabled():
+                    cloud_txt = load_firestore_imported_text(imp["id"])
+                    if cloud_txt is not None:
+                        txt = cloud_txt
                 fmt = imp.get("format", "markdown" if imp.get("filename", "").endswith((".md", ".markdown")) else "pdf")
                 if fmt == "markdown":
                     self._send_json({
@@ -1228,7 +1371,7 @@ class StudyHandbookHandler(BaseHTTPRequestHandler):
                 "kind": "desktop_md",
                 "path": rel_path,
                 "markdown": rewritten,
-                "mtime": time.strftime("%Y-%m-%d %H:%M", time.localtime(target.stat().st_mtime)),
+                "mtime": now_local().fromtimestamp(target.stat().st_mtime, tz=now_local().tzinfo).strftime("%Y-%m-%d %H:%M"),
             })
             return
 
@@ -1250,11 +1393,12 @@ class StudyHandbookHandler(BaseHTTPRequestHandler):
                 self.send_error(404)
                 return
             data = fp.read_bytes()
-            self.send_response(200)
-            self.send_header("Content-Type", "application/pdf")
-            self.send_header("Content-Length", str(len(data)))
-            self.end_headers()
-            self.wfile.write(data)
+            self._send_bytes(
+                data,
+                "application/pdf",
+                status=200,
+                cache_control="private, max-age=3600" if is_auth_enabled() else "public, max-age=3600",
+            )
             return
 
         if route == "/api/asset":
@@ -1265,15 +1409,12 @@ class StudyHandbookHandler(BaseHTTPRequestHandler):
                 return
             ctype, _ = mimetypes.guess_type(str(target))
             data = target.read_bytes()
-            self.send_response(200)
-            self.send_header("Content-Type", ctype or "application/octet-stream")
-            self.send_header("Content-Length", str(len(data)))
-            self.send_header("X-Content-Type-Options", "nosniff")
-            if target.suffix.lower() == ".svg":
-                self.send_header("Content-Security-Policy", "default-src 'none'; sandbox")
-            self.send_header("Cache-Control", "private, max-age=3600" if is_auth_enabled() else "public, max-age=3600")
-            self.end_headers()
-            self.wfile.write(data)
+            self._send_bytes(
+                data,
+                ctype or "application/octet-stream",
+                status=200,
+                cache_control="private, max-age=3600" if is_auth_enabled() else "public, max-age=3600",
+            )
             return
 
         if route.startswith("/api/"):
@@ -1292,6 +1433,22 @@ class StudyHandbookHandler(BaseHTTPRequestHandler):
             self.send_error(403)
             return
         if not file_path.exists() or file_path.is_dir():
+            # Fallback to Firestore for pasted screenshots after Cloud Run scale-to-zero
+            if route.startswith("/assets/imported/") and is_firestore_enabled():
+                fname = Path(route).name
+                if fname and "/" not in fname and ".." not in fname:
+                    asset = load_firestore_asset(fname)
+                    if asset is not None:
+                        raw_img, img_ct = asset
+                        etag = f'"{hashlib.sha256(raw_img).hexdigest()[:16]}"'
+                        self._send_bytes(
+                            raw_img,
+                            img_ct,
+                            status=200,
+                            cache_control="private, max-age=86400",
+                            etag=etag,
+                        )
+                        return
             if route.startswith("/assets/") or Path(rel_file).suffix != "":
                 self.send_error(404, "File not found")
                 return
@@ -1325,7 +1482,6 @@ class StudyHandbookHandler(BaseHTTPRequestHandler):
             status=200,
             cache_control=cc,
             etag=etag,
-            extra_headers={"X-Content-Type-Options": "nosniff"},
         )
 
     def do_POST(self) -> None:
@@ -1333,6 +1489,8 @@ class StudyHandbookHandler(BaseHTTPRequestHandler):
             return
         parsed = urllib.parse.urlparse(self.path)
         route = parsed.path
+        if route.startswith("/api/") and not self._enforce_post_csrf():
+            return
         body, status = self._read_json_body()
         if body is None:
             self._send_json({"error": "请求体无效或过大"}, status)
@@ -1353,25 +1511,34 @@ class StudyHandbookHandler(BaseHTTPRequestHandler):
                 return
             clear_login_failures(cip)
             tok = make_session_token()
-            raw = json.dumps({"ok": True, "authenticated": True}).encode("utf-8")
-            self.send_response(200)
-            self.send_header("Content-Type", "application/json; charset=utf-8")
-            self.send_header("Content-Length", str(len(raw)))
             secure_attr = "; Secure" if self._is_https_request() else ""
-            self.send_header("Set-Cookie", f"issuelens_auth={tok}; Path=/; HttpOnly; SameSite=Lax; Max-Age=1209600{secure_attr}")
-            self.end_headers()
-            self.wfile.write(raw)
+            raw = json.dumps({"ok": True, "authenticated": True}).encode("utf-8")
+            self._send_bytes(
+                raw,
+                "application/json; charset=utf-8",
+                status=200,
+                cache_control="no-store",
+                extra_headers={
+                    "Set-Cookie": f"issuelens_auth={tok}; Path=/; HttpOnly; SameSite=Lax; Max-Age=1209600{secure_attr}",
+                },
+            )
             return
 
         if route == "/api/auth/logout":
-            raw = json.dumps({"ok": True}).encode("utf-8")
-            self.send_response(200)
-            self.send_header("Content-Type", "application/json; charset=utf-8")
-            self.send_header("Content-Length", str(len(raw)))
+            existing_tok = extract_session_cookie(self.headers)
+            if existing_tok:
+                revoke_session_token(existing_tok)
             secure_attr = "; Secure" if self._is_https_request() else ""
-            self.send_header("Set-Cookie", f"issuelens_auth=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0{secure_attr}")
-            self.end_headers()
-            self.wfile.write(raw)
+            raw = json.dumps({"ok": True}).encode("utf-8")
+            self._send_bytes(
+                raw,
+                "application/json; charset=utf-8",
+                status=200,
+                cache_control="no-store",
+                extra_headers={
+                    "Set-Cookie": f"issuelens_auth=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0{secure_attr}",
+                },
+            )
             return
 
         if route.startswith("/api/") and not check_request_auth(self.headers):
@@ -1505,7 +1672,10 @@ class StudyHandbookHandler(BaseHTTPRequestHandler):
             return
 
         with _cross_process_state_lock():
-            self._handle_post_locked(route, body)
+            try:
+                self._handle_post_locked(route, body)
+            except FirestorePersistenceError as exc:
+                self._send_json({"error": str(exc)}, 503)
 
     def _handle_post_locked(self, route: str, body: dict[str, Any]) -> None:
         state = load_user_state()
@@ -1759,8 +1929,23 @@ class StudyHandbookHandler(BaseHTTPRequestHandler):
                 self._send_json({"error": "corrupted or invalid image file"}, 400)
                 return
 
+            if is_firestore_enabled() and len(img_bytes) > MAX_FIRESTORE_ASSET_RAW_BYTES:
+                self._send_json(
+                    {"error": f"云端持久化截图需 <= {MAX_FIRESTORE_ASSET_RAW_BYTES // 1024} KB（前端已自动压缩，如仍超限请裁切后粘贴）"},
+                    413,
+                )
+                return
+
             digest = hashlib.sha256(img_bytes).hexdigest()[:10]
             fname = f"paste_{int(time.time() * 1000)}_{digest}.{ext}"
+            img_ctype = {
+                "png": "image/png",
+                "jpg": "image/jpeg",
+                "webp": "image/webp",
+                "gif": "image/gif",
+            }.get(ext, "application/octet-stream")
+            if is_firestore_enabled():
+                save_firestore_asset(fname, img_bytes, img_ctype)
             out_path = IMPORTED_ASSETS_DIR / fname
             out_path.write_bytes(img_bytes)
             _bump_activity(state, 1)
@@ -2032,7 +2217,7 @@ class StudyHandbookHandler(BaseHTTPRequestHandler):
             scope = scope_raw.strip()[:40] if isinstance(scope_raw, str) and scope_raw.strip() else "mastered"
             entry = {
                 "id": f"mock-{int(time.time() * 1000)}",
-                "at": time.strftime("%Y-%m-%d %H:%M"),
+                "at": now_local().strftime("%Y-%m-%d %H:%M"),
                 "scope": scope,
                 "score": max(0, min(100, int(round(raw_score)))),
                 "durationSeconds": max(0, min(3600, int(round(raw_dur)))),

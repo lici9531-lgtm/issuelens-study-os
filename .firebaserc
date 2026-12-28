@@ -1,0 +1,6 @@
+{
+  "projects": {
+    "default": "verdant-well-ttpdm",
+    "production": "verdant-well-ttpdm"
+  }
+}

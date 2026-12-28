@@ -20,6 +20,7 @@ import { mountSingleLab, stopLabAnimations } from "./labs.js";
 import { highlightCode } from "./highlighter.js";
 import { buildAntigravityGrillPrompt, copyTextWithFallback } from "./quick_capture.js";
 import { mountStepperWidget, cleanupSteppers } from "./steppers.js";
+import { escapeHtml } from "./utils.js";
 
 let activeScrollCleanup = null;
 
@@ -31,15 +32,6 @@ export function cleanupNoteReader() {
   }
   const bar = document.getElementById("note-reading-progress");
   if (bar) bar.remove();
-}
-
-function escapeHtml(s) {
-  return String(s || "")
-    .replaceAll("&", "&amp;")
-    .replaceAll("<", "&lt;")
-    .replaceAll(">", "&gt;")
-    .replaceAll('"', "&quot;")
-    .replaceAll("'", "&#39;");
 }
 
 function isSafeAssetUrl(url) {

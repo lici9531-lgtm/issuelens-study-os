@@ -19,7 +19,7 @@
           <span class="brand-seal">研</span>
           <span class="brand-title-wrap">
             <strong class="brand-title">IssueLens</strong>
-            <span class="brand-sub mono" id="nav-progress-pill">37/158 · 23%</span>
+            <span class="brand-sub mono" id="nav-progress-pill">--/--</span>
           </span>
         </button>
       </div>
@@ -27,10 +27,10 @@
       <nav class="topnav-tabs" id="topnav-tabs" aria-label="主导航">
         <span class="nav-sliding-pill" id="nav-sliding-pill" aria-hidden="true"></span>
         <button type="button" class="nav-tab active" data-view="home">书阁</button>
-        <button type="button" class="nav-tab" data-view="handbook">目录 <span class="nav-cnt mono" id="nav-cnt-nodes">158</span></button>
+        <button type="button" class="nav-tab" data-view="handbook">目录 <span class="nav-cnt mono" id="nav-cnt-nodes">--</span></button>
         <button type="button" class="nav-tab" data-view="mock">面试官 <span class="nav-badge-dot" id="nav-weak-dot" data-weak-dot hidden></span></button>
         <button type="button" class="nav-tab" data-view="labs">实验室</button>
-        <button type="button" class="nav-tab" data-view="library">原稿 <span class="nav-cnt mono" id="nav-cnt-docs">24</span></button>
+        <button type="button" class="nav-tab" data-view="library">原稿 <span class="nav-cnt mono" id="nav-cnt-docs">--</span></button>
         <button type="button" class="nav-tab" data-view="hot100">Hot 100</button>
       </nav>
 
@@ -192,7 +192,7 @@
         <div>
           <span class="eyebrow mono">SEAMLESS INGESTION ENGINE</span>
           <h3>导入新笔记（PDF / Markdown）</h3>
-          <p class="modal-sub">支持直接拖入 Gemini 生成的教材级 PDF 或 <code>.md</code> 原稿，自动抽取正文与高清配图，绝不修改桌面原文件。</p>
+          <p class="modal-sub" id="import-modal-sub">支持直接拖入 Gemini 生成的教材级 PDF 或 <code>.md</code> 原稿，自动抽取正文与高清配图，绝不修改桌面原文件。</p>
         </div>
         <button type="button" class="btn-close-x" id="btn-close-import" aria-label="关闭">×</button>
       </div>
@@ -385,8 +385,8 @@
           <div id="set-acp-status" style="font-size:12.8px;color:var(--ink-secondary);line-height:1.65;">正在检测本机官方 agy CLI...</div>
         </div>
         <form id="cap-settings-form" class="sheet-form">
-          <p style="margin:0;font-size:13px;color:var(--ink-secondary);line-height:1.68;">
-            <strong>完全可选</strong>：不填任何 Key 时，网站 100% 离线可用，且每个节点与模拟面试都支持<strong>一键复制 Prompt 扔回反重力使用你的现有订阅</strong>。若你希望在手机/平板脱离反重力直接点击「AI 面试官逐句批改」或「AI 自动提炼聊天卡片」，可在此填入个人 OpenAI-Compatible API Key（仅加密级权限保存在本机 <code>storage/secrets.json</code>，已加入 <code>.gitignore</code>）。
+          <p id="set-ai-desc" style="margin:0;font-size:13px;color:var(--ink-secondary);line-height:1.68;">
+            <strong>完全可选</strong>：不填任何 Key 时，网站 100% 离线可用，且每个节点与模拟面试都支持<strong>一键复制 Prompt 扔回反重力使用你的现有订阅</strong>。若你希望在手机/平板脱离反重力直接点击「AI 面试官逐句批改」或「AI 自动提炼聊天卡片」，可在此填入个人 OpenAI-Compatible API Key（本机保存于 <code>storage/secrets.json</code>；云端建议通过 Cloud Run 环境变量持久化配置）。
           </p>
           <div class="mono" style="font-size:11.5px;padding:9px 12px;border-radius:10px;background:var(--paper);border:1px solid var(--border);color:var(--sage);" id="set-ai-mask">正在读取配置...</div>
           <div class="field-grid-2">
@@ -405,7 +405,7 @@
           </label>
           <div class="sheet-actions">
             <button type="button" class="btn-outline" id="btn-clear-ai-key">清除 Key 切回纯离线</button>
-            <button type="submit" class="btn-solid">保存本机可选配置</button>
+            <button type="submit" class="btn-solid">保存可选配置</button>
           </div>
         </form>
         <div id="cap-logout-row" style="margin-top:16px;padding-top:14px;border-top:1px solid var(--border);display:flex;align-items:center;justify-content:space-between;gap:12px;" hidden>
@@ -417,19 +417,19 @@
     </div>
   </div>
 
-  <!-- ==================== MULTI-DEVICE PASSWORD UNLOCK GATE (Active Only When ISSUELENS_PASSWORD Is Set) ==================== -->
-  <div class="modal-mask" id="auth-modal" hidden>
+  <!-- ==================== MULTI-DEVICE PASSWORD UNLOCK GATE ==================== -->
+  <div class="modal-mask auth-gate-mask" id="auth-modal" hidden>
     <div class="modal-sheet" style="width:min(420px,100%);" role="dialog" aria-modal="true" aria-label="登录 IssueLens 研习手账">
       <div class="modal-top">
         <div>
           <span class="eyebrow mono">PRIVATE STUDY OS · ACCESS LOCK</span>
-          <h3>解锁你的 IssueLens 研习手账</h3>
+          <h3>解锁 IssueLens 研习手账</h3>
         </div>
       </div>
       <form id="auth-form" class="sheet-form">
         <label class="field">
-          <span class="field-lbl">访问密码（由服务端环境变量 ISSUELENS_PASSWORD 控制）</span>
-          <input type="password" id="auth-password-input" required autocomplete="current-password" placeholder="输入你的私人访问密码..." />
+          <span class="field-lbl">私人访问密码</span>
+          <input type="password" id="auth-password-input" required autocomplete="current-password" placeholder="输入访问密码解锁书阁..." />
         </label>
         <div id="auth-error-msg" style="font-size:12.5px;color:var(--rose);" hidden></div>
         <button type="submit" class="btn-solid" style="width:100%;">进入书阁 →</button>

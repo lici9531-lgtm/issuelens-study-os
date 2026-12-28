@@ -1,0 +1,343 @@
+"""Automated unit & integration tests for IssueLens Study OS backend."""
+
+from __future__ import annotations
+
+import base64
+import http.cookiejar
+import json
+import os
+import tempfile
+import threading
+import unittest
+import urllib.error
+import urllib.request
+from http.server import ThreadingHTTPServer
+from pathlib import Path
+from unittest import mock
+
+import cloud_store
+import server
+import v7_engine
+
+
+class _FakeFirestoreBackend:
+    """In-memory fake of Firestore REST v1 document storage for deterministic sharding tests."""
+
+    def __init__(self) -> None:
+        self.docs: dict[tuple[str, str], dict] = {}
+        self.fail_writes = False
+        self.patch_calls = 0
+
+    def handle_request(self, url: str, *, method: str = "GET", payload=None, timeout: float = 8.0):
+        base = url.split("?", 1)[0]
+        marker = "/documents/"
+        rel = base.split(marker, 1)[1]
+        parts = [p for p in rel.split("/") if p]
+        if method == "GET" and len(parts) == 1:
+            col = parts[0]
+            docs = [
+                {"name": f"projects/test/databases/db/documents/{col}/{did}", "fields": fields}
+                for (c, did), fields in self.docs.items()
+                if c == col
+            ]
+            return {"documents": docs}
+        col, did = parts[0], parts[1]
+        if method == "GET":
+            if (col, did) not in self.docs:
+                raise urllib.error.HTTPError(url, 404, "Not Found", {}, None)
+            return {"name": f"projects/test/databases/db/documents/{col}/{did}", "fields": self.docs[(col, did)]}
+        if method == "PATCH":
+            if self.fail_writes:
+                raise urllib.error.HTTPError(url, 503, "Unavailable", {}, None)
+            self.patch_calls += 1
+            self.docs[(col, did)] = dict((payload or {}).get("fields") or {})
+            return {"fields": self.docs[(col, did)]}
+        if method == "DELETE":
+            if self.fail_writes:
+                raise urllib.error.HTTPError(url, 503, "Unavailable", {}, None)
+            self.docs.pop((col, did), None)
+            return {}
+        raise AssertionError(f"Unexpected method {method}")
+
+
+class FirestoreShardingTest(unittest.TestCase):
+    def setUp(self) -> None:
+        self.fake = _FakeFirestoreBackend()
+        cloud_store.invalidate_state_cache()
+        cloud_store._SAVED_CUSTOM_JSON.clear()
+        cloud_store._SAVED_OVERRIDE_JSON.clear()
+        cloud_store._SAVED_SHARDS_INITIALIZED = False
+        cloud_store._TEXT_CACHE.clear()
+        cloud_store._ASSET_CACHE.clear()
+
+    def test_v2_sharding_differential_writes_and_legacy_migration(self) -> None:
+        # Seed legacy v1 monolithic payloadJson document
+        legacy_state = {
+            "nodeOverrides": {"kp-3.4.1": {"status": "mastered", "userNote": "MVCC ok"}},
+            "customNodes": [{"id": "custom-1", "title": "Legacy Card"}],
+            "importedDocs": [],
+            "hot100": {"W01-1 两数之和": "blind_ac"},
+            "resolvedBlindspots": [],
+            "weakNodeIds": [],
+            "mockHistory": [],
+            "studyActivity": {"2026-12-27": 3},
+            "srsReviews": {},
+        }
+        self.fake.docs[("issuelens_state", "primary")] = {
+            "payloadJson": {"stringValue": json.dumps(legacy_state, ensure_ascii=False)},
+        }
+
+        with mock.patch.dict(
+            os.environ,
+            {"ISSUELENS_USE_FIRESTORE": "1", "ISSUELENS_FIRESTORE_PROJECT": "demo-proj", "ISSUELENS_FIRESTORE_DATABASE": "study-db"},
+        ), mock.patch.object(cloud_store, "_firestore_request", side_effect=self.fake.handle_request):
+            loaded = cloud_store.load_firestore_state(force_refresh=True)
+            self.assertEqual(loaded["customNodes"][0]["id"], "custom-1")
+            self.assertEqual(loaded["nodeOverrides"]["kp-3.4.1"]["status"], "mastered")
+
+            # Save upgrades to v2 sharded collections
+            loaded["customNodes"].append({"id": "custom-2", "title": "Second Card"})
+            self.assertTrue(cloud_store.save_firestore_state(loaded))
+            self.assertIn(("issuelens_state_custom_nodes", "custom-1"), self.fake.docs)
+            self.assertIn(("issuelens_state_custom_nodes", "custom-2"), self.fake.docs)
+            self.assertIn(("issuelens_state_node_overrides", "kp-3.4.1"), self.fake.docs)
+            self.assertEqual(self.fake.docs[("issuelens_state", "primary")]["schemaVersion"]["integerValue"], "2")
+
+            # Second save with only metadata change should only PATCH primary doc (differential write)
+            patches_before = self.fake.patch_calls
+            loaded["studyActivity"]["2026-12-28"] = 2
+            cloud_store.save_firestore_state(loaded)
+            self.assertEqual(self.fake.patch_calls - patches_before, 1)
+
+            # Deleting custom-1 deletes its shard doc
+            loaded["customNodes"] = [c for c in loaded["customNodes"] if c["id"] != "custom-1"]
+            cloud_store.save_firestore_state(loaded)
+            self.assertNotIn(("issuelens_state_custom_nodes", "custom-1"), self.fake.docs)
+
+            # Reload v2 cleanly
+            reloaded = cloud_store.load_firestore_state(force_refresh=True)
+            self.assertEqual([c["id"] for c in reloaded["customNodes"]], ["custom-2"])
+            self.assertEqual(reloaded["nodeOverrides"]["kp-3.4.1"]["userNote"], "MVCC ok")
+
+    def test_fail_closed_on_firestore_error(self) -> None:
+        self.fake.fail_writes = True
+        with mock.patch.dict(
+            os.environ,
+            {"ISSUELENS_USE_FIRESTORE": "1", "ISSUELENS_FIRESTORE_PROJECT": "demo-proj"},
+        ), mock.patch.object(cloud_store, "_firestore_request", side_effect=self.fake.handle_request):
+            with self.assertRaises(cloud_store.FirestorePersistenceError):
+                cloud_store.save_firestore_state({"customNodes": [], "nodeOverrides": {}})
+
+    def test_imported_text_and_asset_roundtrip(self) -> None:
+        with mock.patch.dict(
+            os.environ,
+            {"ISSUELENS_USE_FIRESTORE": "1", "ISSUELENS_FIRESTORE_PROJECT": "demo-proj"},
+        ), mock.patch.object(cloud_store, "_firestore_request", side_effect=self.fake.handle_request):
+            cloud_store.save_firestore_imported_text("imp-1", "note.md", "# Hello Cloud")
+            cloud_store._TEXT_CACHE.clear()
+            self.assertEqual(cloud_store.load_firestore_imported_text("imp-1"), "# Hello Cloud")
+
+            raw = b"\x89PNG\r\n\x1a\n" + b"\x00" * 32
+            cloud_store.save_firestore_asset("paste_1.png", raw, "image/png")
+            cloud_store._ASSET_CACHE.clear()
+            got = cloud_store.load_firestore_asset("paste_1.png")
+            self.assertEqual(got, (raw, "image/png"))
+
+
+class ServerIntegrationTest(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.tmpdir = tempfile.TemporaryDirectory()
+        tmp = Path(cls.tmpdir.name)
+        cls.orig_state_file = server.STATE_FILE
+        cls.orig_lock_file = server.STATE_LOCK_FILE
+        cls.orig_imp_dir = server.IMPORTED_DOCS_DIR
+        cls.orig_imp_assets = server.IMPORTED_ASSETS_DIR
+        server.STATE_FILE = tmp / "user_state.json"
+        server.STATE_LOCK_FILE = tmp / ".user_state.lock"
+        server.IMPORTED_DOCS_DIR = tmp / "imported_docs"
+        server.IMPORTED_ASSETS_DIR = tmp / "imported_assets"
+        server.IMPORTED_DOCS_DIR.mkdir(parents=True, exist_ok=True)
+        server.IMPORTED_ASSETS_DIR.mkdir(parents=True, exist_ok=True)
+
+        cls.env_patch = mock.patch.dict(
+            os.environ,
+            {
+                "ISSUELENS_PASSWORD": "test-pass-strong-99",
+                "ISSUELENS_TOKEN": "tok_0123456789abcdef0123456789ab",
+                "ISSUELENS_USE_FIRESTORE": "0",
+                "ISSUELENS_TZ": "Asia/Shanghai",
+                "K_SERVICE": "issuelens-test",
+            },
+        )
+        cls.env_patch.start()
+        v7_engine._CACHED_SESSION_SECRET = None
+        v7_engine._LOGIN_FAILURES.clear()
+        v7_engine._GLOBAL_LOGIN_FAILURES.clear()
+        v7_engine._REVOKED_TOKENS.clear()
+        server.invalidate_bootstrap_cache()
+
+        cls.httpd = ThreadingHTTPServer(("127.0.0.1", 0), server.StudyHandbookHandler)
+        cls.port = cls.httpd.server_address[1]
+        cls.base = f"http://127.0.0.1:{cls.port}"
+        cls.thread = threading.Thread(target=cls.httpd.serve_forever, daemon=True)
+        cls.thread.start()
+
+    @classmethod
+    def tearDownClass(cls) -> None:
+        cls.httpd.shutdown()
+        cls.httpd.server_close()
+        cls.env_patch.stop()
+        server.STATE_FILE = cls.orig_state_file
+        server.STATE_LOCK_FILE = cls.orig_lock_file
+        server.IMPORTED_DOCS_DIR = cls.orig_imp_dir
+        server.IMPORTED_ASSETS_DIR = cls.orig_imp_assets
+        cls.tmpdir.cleanup()
+
+    def _req(self, path: str, *, method: str = "GET", data=None, headers=None, opener=None, raw_body: bytes | None = None):
+        h = dict(headers or {})
+        body = raw_body
+        if data is not None:
+            body = json.dumps(data).encode("utf-8")
+            h.setdefault("Content-Type", "application/json")
+        r = urllib.request.Request(self.base + path, data=body, headers=h, method=method)
+        try:
+            resp = opener.open(r, timeout=10) if opener else urllib.request.urlopen(r, timeout=10)
+            return resp.status, dict(resp.headers), resp.read()
+        except urllib.error.HTTPError as exc:
+            return exc.code, dict(exc.headers), exc.read()
+
+    def test_security_headers_and_unauth_isolation(self) -> None:
+        st, hdrs, _ = self._req("/")
+        self.assertEqual(st, 200)
+        low = {k.lower(): v for k, v in hdrs.items()}
+        self.assertIn("content-security-policy", low)
+        self.assertEqual(low.get("x-frame-options"), "DENY")
+        self.assertEqual(low.get("x-content-type-options"), "nosniff")
+        self.assertIn("referrer-policy", low)
+
+        st_status, _, raw_status = self._req("/api/auth/status")
+        self.assertEqual(st_status, 200)
+        js = json.loads(raw_status.decode("utf-8"))
+        self.assertTrue(js["authRequired"])
+        self.assertFalse(js["authenticated"])
+        self.assertIn("capabilities", js)
+
+        st_boot, hdrs_boot, _ = self._req("/api/bootstrap")
+        self.assertEqual(st_boot, 401)
+        self.assertEqual({k.lower(): v for k, v in hdrs_boot.items()}.get("x-content-type-options"), "nosniff")
+
+        st_fig, _, _ = self._req("/assets/pdf_figs/btree-backtable.webp")
+        self.assertEqual(st_fig, 401)
+
+    def test_bearer_separation_and_no_sourcedir_leak(self) -> None:
+        # Password must NOT be accepted as Bearer when ISSUELENS_TOKEN is configured
+        st_bad, _, _ = self._req("/api/bootstrap", headers={"Authorization": "Bearer test-pass-strong-99"})
+        self.assertEqual(st_bad, 401)
+
+        st_ok, _, raw = self._req("/api/bootstrap", headers={"Authorization": "Bearer tok_0123456789abcdef0123456789ab"})
+        self.assertEqual(st_ok, 200)
+        data = json.loads(raw.decode("utf-8"))
+        self.assertNotIn("sourceDir", data)
+        self.assertEqual(data.get("sourceMode"), "cloud")
+        self.assertGreaterEqual(len(data["nodes"]), 158)
+        self.assertGreaterEqual(len(data["notes"]), 24)
+
+    def test_csrf_rejection_and_logout_revocation(self) -> None:
+        # Non-JSON Content-Type rejected with 415
+        st_ct, _, _ = self._req(
+            "/api/auth/login",
+            method="POST",
+            raw_body=b'{"password":"test-pass-strong-99"}',
+            headers={"Content-Type": "text/plain"},
+        )
+        self.assertEqual(st_ct, 415)
+
+        # Cross-origin Origin rejected with 403
+        st_orig, _, _ = self._req(
+            "/api/auth/login",
+            method="POST",
+            data={"password": "test-pass-strong-99"},
+            headers={"Origin": "https://evil.example.com"},
+        )
+        self.assertEqual(st_orig, 403)
+
+        # Valid login -> cookie works -> logout revokes cookie server-side
+        cj = http.cookiejar.CookieJar()
+        opener = urllib.request.build_opener(urllib.request.HTTPCookieProcessor(cj))
+        st_login, _, _ = self._req("/api/auth/login", method="POST", data={"password": "test-pass-strong-99"}, opener=opener)
+        self.assertEqual(st_login, 200)
+        cookie_val = next(c.value for c in cj if c.name == "issuelens_auth")
+
+        st_authed, _, _ = self._req("/api/bootstrap", headers={"Cookie": f"issuelens_auth={cookie_val}"})
+        self.assertEqual(st_authed, 200)
+
+        st_out, _, _ = self._req("/api/auth/logout", method="POST", data={}, headers={"Cookie": f"issuelens_auth={cookie_val}"})
+        self.assertEqual(st_out, 200)
+
+        # Replaying stolen cookie after logout MUST fail with 401
+        st_replayed, _, _ = self._req("/api/bootstrap", headers={"Cookie": f"issuelens_auth={cookie_val}"})
+        self.assertEqual(st_replayed, 401)
+
+    def test_xff_spoofing_cannot_bypass_cloud_run_rate_limit(self) -> None:
+        v7_engine._LOGIN_FAILURES.clear()
+        v7_engine._GLOBAL_LOGIN_FAILURES.clear()
+        # Attacker rotates leftmost spoofed IP while GFE appends same real IP on the right
+        for i in range(v7_engine.LOGIN_MAX_ATTEMPTS):
+            st, _, _ = self._req(
+                "/api/auth/login",
+                method="POST",
+                data={"password": "wrong-password"},
+                headers={"X-Forwarded-For": f"10.0.0.{i + 1}, 203.0.113.55"},
+            )
+            self.assertEqual(st, 401)
+        st_locked, _, _ = self._req(
+            "/api/auth/login",
+            method="POST",
+            data={"password": "wrong-password"},
+            headers={"X-Forwarded-For": "10.0.0.250, 203.0.113.55"},
+        )
+        self.assertEqual(st_locked, 429)
+        v7_engine._LOGIN_FAILURES.clear()
+        v7_engine._GLOBAL_LOGIN_FAILURES.clear()
+
+    def test_cloud_pdf_import_guard_and_md_import(self) -> None:
+        auth_h = {"Authorization": "Bearer tok_0123456789abcdef0123456789ab"}
+        with mock.patch.object(server, "is_pdf_extract_available", return_value=False):
+            st_pdf, _, raw_pdf = self._req(
+                "/api/import",
+                method="POST",
+                data={"filename": "sample.pdf", "contentBase64": base64.b64encode(b"%PDF-1.4").decode("ascii")},
+                headers=auth_h,
+            )
+            self.assertEqual(st_pdf, 400)
+            self.assertIn("poppler-utils", raw_pdf.decode("utf-8"))
+
+        md_b64 = base64.b64encode("# 云端测试笔记\n\n内容校验通过".encode("utf-8")).decode("ascii")
+        st_md, _, raw_md = self._req(
+            "/api/import",
+            method="POST",
+            data={"filename": "cloud-test.md", "contentBase64": md_b64},
+            headers=auth_h,
+        )
+        self.assertEqual(st_md, 200)
+        res = json.loads(raw_md.decode("utf-8"))
+        self.assertTrue(res["ok"])
+
+    def test_firestore_write_failure_returns_503(self) -> None:
+        auth_h = {"Authorization": "Bearer tok_0123456789abcdef0123456789ab"}
+        with mock.patch.object(server, "is_firestore_enabled", return_value=True), mock.patch.object(
+            server, "save_firestore_state", side_effect=cloud_store.FirestorePersistenceError("simulated outage")
+        ):
+            st, _, raw = self._req(
+                "/api/node/create",
+                method="POST",
+                data={"title": "Should Fail Closed"},
+                headers=auth_h,
+            )
+            self.assertEqual(st, 503)
+            self.assertIn("simulated outage", raw.decode("utf-8"))
+
+
+if __name__ == "__main__":
+    unittest.main()

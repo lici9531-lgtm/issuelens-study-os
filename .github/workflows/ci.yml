@@ -1,0 +1,27 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Python syntax & unit/integration tests
+        run: |
+          python3 -m py_compile server.py v7_engine.py cloud_store.py acp_bridge.py knowledge_content.py
+          python3 -m unittest discover -s tests -v
+      - name: Frontend JS syntax check
+        run: |
+          for f in web/js/*.js web/sw.js; do
+            node --check "$f"
+          done

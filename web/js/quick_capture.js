@@ -3,18 +3,7 @@
  * Antigravity Sync Guide, Handbook Exporter & Optional BYO-LLM Settings
  */
 
-function escapeHtml(s) {
-  return String(s || "")
-    .replaceAll("&", "&amp;")
-    .replaceAll("<", "&lt;")
-    .replaceAll(">", "&gt;")
-    .replaceAll('"', "&quot;")
-    .replaceAll("'", "&#39;");
-}
-
-function cleanChapTitle(raw) {
-  return String(raw || "").replace(/^(第\s*\d+\s*章)\s*/, "$1 ");
-}
+import { escapeHtml, cleanChapterTitle as cleanChapTitle } from "./utils.js";
 
 /**
  * Copy text reliably on both localhost/HTTPS (Clipboard API) and non-HTTPS LAN/Tailscale HTTP (execCommand fallback).
@@ -487,9 +476,18 @@ export function initQuickCaptureModal({ getAppData, apiPost, toast, onIngested, 
       if (aiModelInput) aiModelInput.value = cfg.model || "deepseek-chat";
       if (aiKeyInput) aiKeyInput.value = "";
       if (aiMaskEl) {
-        aiMaskEl.textContent = cfg.configured
-          ? `已保存本机 Key：${cfg.maskedKey}（留空保持不变，填新值覆盖）`
-          : "当前未配置（100% 离线模式 + 支持一键复制给反重力订阅免费批改）";
+        if (cfg.configured) {
+          const scope = cfg.cloudMode
+            ? cfg.envConfigured
+              ? "云端环境变量 Key"
+              : "云端临时容器 Key（缩容后需重填，建议改配 Cloud Run 环境变量 ISSUELENS_AI_KEY）"
+            : "本机 Key";
+          aiMaskEl.textContent = `已配置 ${scope}：${cfg.maskedKey}（留空保持不变，填新值覆盖）`;
+        } else {
+          aiMaskEl.textContent = cfg.cloudMode
+            ? "当前未配置（纯离线可用；如需云端持久 AI 批改，请在 Cloud Run 环境变量设置 ISSUELENS_AI_KEY）"
+            : "当前未配置（100% 离线模式 + 支持一键复制给反重力订阅免费批改）";
+        }
       }
       if (logoutRow) logoutRow.hidden = !cfg.authRequired;
     } catch {

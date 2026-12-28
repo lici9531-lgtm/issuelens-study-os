@@ -5390,3 +5390,25 @@ button:focus-visible, a:focus-visible, [tabindex="0"]:focus-visible {
   .phase-tab { padding: 8px 10px 10px; font-size: 13px; }
   .note-acp-pill { display: none; }
 }
+
+/* ==================== Auth Gate Isolation & Mobile Typography Polish ==================== */
+body.is-auth-locked .topnav-wrap,
+body.is-auth-locked .main-stage,
+body.is-auth-locked .mobile-nav-sheet,
+body.is-auth-locked .mobile-nav-backdrop {
+  visibility: hidden !important;
+  pointer-events: none !important;
+}
+
+.auth-gate-mask {
+  background: radial-gradient(circle at 50% 24%, rgba(26, 122, 92, 0.14), rgba(7, 8, 12, 0.98) 65%) !important;
+  backdrop-filter: blur(18px);
+}
+
+.modal-top h3 {
+  text-wrap: balance;
+}
+
+[data-theme="night"] .field-lbl {
+  color: rgba(235, 240, 248, 0.84);
+}
