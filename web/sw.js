@@ -4,7 +4,7 @@
  * - NEVER caches authenticated /api/* or private /assets/imported/* / /assets/pdf_figs/* responses
  */
 
-const CACHE_NAME = "issuelens-shell-v4";
+const CACHE_NAME = "issuelens-shell-v5";
 const SHELL_ASSETS = [
   "/",
   "/index.html",

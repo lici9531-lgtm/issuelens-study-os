@@ -828,11 +828,12 @@ def build_bootstrap_payload(*, force_refresh: bool = False) -> dict[str, Any]:
     for n in all_nodes:
         fpack = get_feynman_pack(n)
         rich_obj = n.setdefault("rich", {})
+        has_v12_feynman = bool(rich_obj.get("kidAnalogy"))
         if not rich_obj.get("kidAnalogy"):
             rich_obj["kidAnalogy"] = fpack["kidAnalogy"]
         if not rich_obj.get("tinyExample"):
             rich_obj["tinyExample"] = fpack["tinyExample"]
-        n["isBespokeFeynman"] = bool(fpack.get("isBespokeFeynman"))
+        n["isBespokeFeynman"] = bool(has_v12_feynman or fpack.get("isBespokeFeynman"))
         resolved_prereqs = []
         for pid in fpack.get("prereqIds", []):
             pnode = node_by_id.get(pid)

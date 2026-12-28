@@ -339,5 +339,89 @@ class ServerIntegrationTest(unittest.TestCase):
             self.assertIn("simulated outage", raw.decode("utf-8"))
 
 
+class CatalogTeachTestAlignmentTest(unittest.TestCase):
+    """Enforce 100% bespoke textbook depth, zero shared templates, and strict teach-test alignment across all 158 nodes."""
+
+    def test_all_158_nodes_unique_bespoke_and_aligned(self) -> None:
+        import re
+        from collections import defaultdict
+
+        bootstrap = server.build_bootstrap_payload()
+        nodes = [n for n in bootstrap["nodes"] if not n.get("isCustom")]
+        self.assertGreaterEqual(len(nodes), 158)
+
+        dup_groups: dict[str, list[str]] = defaultdict(list)
+        missing_v11 = []
+        missing_takeaways = []
+        missing_feynman = []
+        thin_sections = []
+        unaligned_nodes = []
+
+        for n in nodes:
+            code = n["code"]
+            rich = n.get("rich") or {}
+            if not rich.get("v11Aligned"):
+                missing_v11.append(code)
+            takeaways = rich.get("coreTakeaways") or []
+            if len(takeaways) < 3:
+                missing_takeaways.append(code)
+            if not n.get("isBespokeFeynman") or not rich.get("kidAnalogy") or not rich.get("tinyExample"):
+                missing_feynman.append(code)
+
+            secs = rich.get("deepSections") or []
+            sec_chars = sum(len(str(s.get("body", ""))) + sum(len(str(b)) for b in (s.get("bullets") or [])) for s in secs)
+            if len(secs) < 2 or sec_chars < 500:
+                thin_sections.append((code, len(secs), sec_chars))
+            sig = "||".join(str(s.get("title", "")) + "::" + str(s.get("body", ""))[:80] for s in secs)
+            dup_groups[sig].append(code)
+
+            tree = rich.get("interviewTree") or []
+            self.assertGreaterEqual(len(tree), 3, f"{code} must have 3-tier interviewTree")
+
+            teach_corpus = " ".join(
+                [str(rich.get("intuition", "")), str(rich.get("kidAnalogy", "")), str(rich.get("tinyExample", ""))]
+                + [str(t) for t in takeaways]
+                + [
+                    str(s.get("title", "")) + " " + str(s.get("body", "")) + " " + " ".join(s.get("bullets") or [])
+                    for s in secs
+                ]
+            ).lower()
+
+            # Verify every interviewTree keyPoint shares core ASCII technical terms or 2-char Chinese concepts with teach_corpus
+            bad_kps = []
+            for item in tree:
+                for kp in (item.get("keyPoints") or []):
+                    kp_low = str(kp).lower().strip()
+                    ascii_terms = [w for w in re.findall(r"[a-z][a-z0-9_.-]{2,}", kp_low) if w not in ("the", "and", "for", "with")]
+                    cjk_chars = "".join(re.findall(r"[\u4e00-\u9fff]+", kp_low))
+                    cjk_bigrams = [cjk_chars[i : i + 2] for i in range(max(0, len(cjk_chars) - 1))]
+                    matched = (
+                        (kp_low in teach_corpus)
+                        or any(w in teach_corpus for w in ascii_terms)
+                        or any(bg in teach_corpus for bg in cjk_bigrams)
+                    )
+                    if not matched:
+                        bad_kps.append(kp)
+            if bad_kps:
+                unaligned_nodes.append((code, bad_kps))
+
+        dups = [codes for codes in dup_groups.values() if len(codes) > 1]
+        self.assertEqual(missing_v11, [], f"Nodes missing v11/v12 master notes: {missing_v11}")
+        self.assertEqual(dups, [], f"Duplicate boilerplate deepSections groups found: {dups}")
+        self.assertEqual(missing_takeaways, [], f"Nodes missing >=3 coreTakeaways: {missing_takeaways}")
+        self.assertEqual(missing_feynman, [], f"Nodes missing bespoke Feynman analogy/example: {missing_feynman}")
+        self.assertEqual(thin_sections, [], f"Nodes with <3 deepSections: {thin_sections}")
+        self.assertEqual(unaligned_nodes, [], f"Nodes with untaught interviewTree keyPoints: {unaligned_nodes[:10]}")
+
+        # Guard against previously observed sibling-topic cross-contamination regressions
+        by_code = {n["code"]: n for n in nodes}
+        q_text = lambda c: " ".join(t["q"] + " " + " ".join(t.get("keyPoints", [])) for t in by_code[c]["rich"]["interviewTree"])
+        self.assertNotIn("事务边界", q_text("1.1.1"))
+        self.assertNotIn("alembic_version", q_text("2.2.3"))
+        self.assertNotIn("tracemalloc", q_text("5.3.2"))
+        self.assertNotIn("Next Greater", q_text("5.4.2"))
+        self.assertNotIn("2MSL", q_text("8.3.4"))
+
+
 if __name__ == "__main__":
     unittest.main()

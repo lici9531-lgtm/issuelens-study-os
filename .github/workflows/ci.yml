@@ -18,7 +18,7 @@ jobs:
           node-version: "22"
       - name: Python syntax & unit/integration tests
         run: |
-          python3 -m py_compile server.py v7_engine.py cloud_store.py acp_bridge.py knowledge_content.py knowledge_feynman.py knowledge_textbook_v11.py
+          python3 -m py_compile server.py v7_engine.py cloud_store.py acp_bridge.py knowledge_content.py knowledge_feynman.py knowledge_textbook_v11.py knowledge_textbook_v12_takeaways_v11.py knowledge_textbook_v12_w1_w3.py knowledge_textbook_v12_w5.py knowledge_textbook_v12_w6_w8.py knowledge_textbook_v12_w9_w13.py
           python3 -m unittest discover -s tests -v
       - name: Frontend JS syntax check
         run: |

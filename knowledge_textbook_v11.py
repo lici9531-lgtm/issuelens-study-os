@@ -2210,9 +2210,24 @@ V11_W04_NOTES: dict[str, dict[str, Any]] = {
 
 V11_MASTER_NOTES.update(V11_W04_NOTES)
 
+from knowledge_textbook_v12_takeaways_v11 import V11_CORE_TAKEAWAYS
+from knowledge_textbook_v12_w1_w3 import V12_W1_W3_NOTES
+from knowledge_textbook_v12_w5 import V12_W5_NOTES
+from knowledge_textbook_v12_w6_w8 import V12_W6_W8_NOTES
+from knowledge_textbook_v12_w9_w13 import V12_W9_W13_NOTES
+
+for _code, _takeaways in V11_CORE_TAKEAWAYS.items():
+    if _code in V11_MASTER_NOTES and not V11_MASTER_NOTES[_code].get("coreTakeaways"):
+        V11_MASTER_NOTES[_code]["coreTakeaways"] = _takeaways
+
+V11_MASTER_NOTES.update(V12_W1_W3_NOTES)
+V11_MASTER_NOTES.update(V12_W5_NOTES)
+V11_MASTER_NOTES.update(V12_W6_W8_NOTES)
+V11_MASTER_NOTES.update(V12_W9_W13_NOTES)
+
 
 def apply_v11_master_textbook(node: dict[str, Any], rich: dict[str, Any]) -> dict[str, Any]:
-    """Overlay V11 exam-aligned, zero-duplication master textbook notes onto W01–W04 nodes."""
+    """Overlay V11+V12 exam-aligned, zero-duplication master textbook notes across all 158 catalog nodes."""
     code = str(node.get("code") or "").strip()
     override = V11_MASTER_NOTES.get(code)
     if not override:
@@ -2222,6 +2237,9 @@ def apply_v11_master_textbook(node: dict[str, Any], rich: dict[str, Any]) -> dic
     for key in (
         "readingMin",
         "intuition",
+        "kidAnalogy",
+        "tinyExample",
+        "coreTakeaways",
         "deepSections",
         "comparison",
         "codeDiff",

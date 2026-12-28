@@ -334,6 +334,20 @@ export function renderStudyNote(container, node, allNodes, actions) {
         }
 
         ${
+          Array.isArray(rich.coreTakeaways) && rich.coreTakeaways.length > 0
+            ? `<div class="takeaways-card" aria-label="本节必背重点">
+                 <div class="takeaways-head">
+                   <span class="takeaways-kicker mono">★ 本节必背重点 · 考教一致范围</span>
+                   <span class="takeaways-badge mono">共 ${rich.coreTakeaways.length} 条 · 拷打只考本节已学内容</span>
+                 </div>
+                 <ul class="takeaways-list">
+                   ${rich.coreTakeaways.map((pt) => `<li>${fmtRichText(pt)}</li>`).join("")}
+                 </ul>
+               </div>`
+            : ""
+        }
+
+        ${
           interviewStd.length > 0
             ? `<details class="std-quick-peek">
                  <summary>
