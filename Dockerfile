@@ -7,7 +7,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends poppler-utils &
     && pip install --no-cache-dir Pillow \
     && useradd -m -u 1000 appuser
 
-COPY server.py main.py cloud_store.py acp_bridge.py knowledge_content.py knowledge_deep_v3.py knowledge_pillars.py knowledge_v4_unique.py knowledge_market_gaps.py v7_engine.py ./
+COPY server.py main.py cloud_store.py acp_bridge.py knowledge_content.py knowledge_deep_v3.py knowledge_feynman.py knowledge_pillars.py knowledge_v4_unique.py knowledge_market_gaps.py v7_engine.py ./
 COPY web ./web
 COPY storage ./storage
 

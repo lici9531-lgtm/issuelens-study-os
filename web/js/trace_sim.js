@@ -561,10 +561,10 @@ export function renderHeatmapAndSrsHtml(studyActivity, srsReviews, nodes, hot100
   for (const [id, rec] of Object.entries(srsReviews || {})) {
     if (!rec || Number(rec.nextDueAt || 0) > nowSec) continue;
     const n = nodeMap.get(id);
-    if (n) {
+    if (n && n.status !== "todo") {
       seen.add(id);
       dueItems.push({ id, kind: "node", code: `${n.week} · ${n.code}`, title: n.title, tag: "到期复测", nodeId: n.id });
-    } else if (rec.kind === "hot100") {
+    } else if (rec.kind === "hot100" && hot100?.statusMap?.[id] === "reviewed") {
       seen.add(id);
       dueItems.push({ id, kind: "hot100", code: "Hot 100", title: id, tag: "48h 盲敲到期", nodeId: null });
     }

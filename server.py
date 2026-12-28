@@ -58,6 +58,7 @@ from cloud_store import (
 )
 from knowledge_content import get_rich_note, pick_svg_diagram
 from knowledge_deep_v3 import ARCHITECTURE_LAYERS, ensure_v3_defaults_for_custom
+from knowledge_feynman import get_feynman_pack
 from knowledge_market_gaps import get_market_gap_nodes, infer_interview_freq
 from v7_engine import (
     ai_grade_mock_answer,
@@ -548,9 +549,9 @@ def parse_progress_status() -> dict[str, Any]:
             },
             {
                 "id": "bs-algo-48h",
-                "tag": "48h 盲敲警报",
+                "tag": "W02 算法欠账",
                 "severity": "high",
-                "title": "LC 3 / LC 438 盲敲升 [x] + 明日手撕 LC 146 LRU",
+                "title": "LC 3 / LC 438 盲敲升 [x] + 手撕 LC 146 LRU",
                 "detail": "LC 3 盯防 max(last_pos[ch]+1, left)；LC 146 牢记节点里必须同时存 key 和 val 才能同步删哈希表。",
                 "relatedNodeId": "kp-2.4.3",
             },
@@ -823,9 +824,45 @@ def build_bootstrap_payload(*, force_refresh: bool = False) -> dict[str, Any]:
             apply_overrides_to_node(cn, ov)
 
     all_nodes = catalog["nodes"] + custom_nodes
+    node_by_id = {n["id"]: n for n in all_nodes}
+    for n in all_nodes:
+        fpack = get_feynman_pack(n)
+        rich_obj = n.setdefault("rich", {})
+        if not rich_obj.get("kidAnalogy"):
+            rich_obj["kidAnalogy"] = fpack["kidAnalogy"]
+        if not rich_obj.get("tinyExample"):
+            rich_obj["tinyExample"] = fpack["tinyExample"]
+        n["isBespokeFeynman"] = bool(fpack.get("isBespokeFeynman"))
+        resolved_prereqs = []
+        for pid in fpack.get("prereqIds", []):
+            pnode = node_by_id.get(pid)
+            if pnode:
+                resolved_prereqs.append({
+                    "id": pnode["id"],
+                    "code": pnode.get("code", ""),
+                    "title": pnode.get("title", ""),
+                    "week": pnode.get("week", ""),
+                    "status": pnode.get("status", "todo"),
+                })
+        n["prerequisites"] = resolved_prereqs
+
     progress = parse_progress_status()
     hot100_data = parse_hot100_and_interviews()
     notes_index = index_all_library_docs(state_snap)
+
+    # Filter out ghost SRS entries (unstarted `todo` nodes or deleted custom nodes!)
+    hot100_status_map = state_snap.get("hot100", {})
+    clean_srs: dict[str, Any] = {}
+    for srs_id, rec in (state_snap.get("srsReviews", {}) or {}).items():
+        if not isinstance(rec, dict):
+            continue
+        if rec.get("kind") == "hot100":
+            if hot100_status_map.get(srs_id, "none") != "none":
+                clean_srs[srs_id] = rec
+        else:
+            tnode = node_by_id.get(srs_id)
+            if tnode and tnode.get("status") != "todo":
+                clean_srs[srs_id] = rec
 
     return {
         "sourceMode": "cloud" if is_cloud_run() else "local",
@@ -837,7 +874,7 @@ def build_bootstrap_payload(*, force_refresh: bool = False) -> dict[str, Any]:
         "hot100": {
             "weeks": hot100_data["weeks"],
             "stressTests": hot100_data["stressTests"],
-            "statusMap": state_snap.get("hot100", {}),
+            "statusMap": hot100_status_map,
         },
         "notes": notes_index,
         "resolvedBlindspots": state_snap.get("resolvedBlindspots", []),
@@ -845,7 +882,7 @@ def build_bootstrap_payload(*, force_refresh: bool = False) -> dict[str, Any]:
         "weakNodeIds": state_snap.get("weakNodeIds", []),
         "mockHistory": state_snap.get("mockHistory", [])[:20],
         "studyActivity": collect_real_activity_heatmap(state_snap.get("studyActivity", {})),
-        "srsReviews": state_snap.get("srsReviews", {}),
+        "srsReviews": clean_srs,
     }
 
 
@@ -2032,6 +2069,8 @@ class StudyHandbookHandler(BaseHTTPRequestHandler):
                 _schedule_srs(state, node_id, 48, kind="node", streak=0)
             elif body.get("status") == "mastered":
                 _schedule_srs(state, node_id, 168, kind="node", streak=1)
+            elif body.get("status") == "todo":
+                state.get("srsReviews", {}).pop(node_id, None)
             _bump_activity(state, 1)
             save_user_state(state)
             self._send_json({
@@ -2108,6 +2147,7 @@ class StudyHandbookHandler(BaseHTTPRequestHandler):
             state["customNodes"] = [c for c in state.get("customNodes", []) if c["id"] != node_id]
             state["weakNodeIds"] = [w for w in state.get("weakNodeIds", []) if w != node_id]
             state.get("nodeOverrides", {}).pop(node_id, None)
+            state.get("srsReviews", {}).pop(node_id, None)
             save_user_state(state)
             self._send_json({"ok": True, "deleted": before - len(state["customNodes"])})
             return

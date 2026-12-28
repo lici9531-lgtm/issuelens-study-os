@@ -98,6 +98,17 @@ function cleanShortChap(raw) {
   return first.length > 10 ? first.slice(0, 10) : first;
 }
 
+function pickVolumeNextNode(pNodes, fallbackId, fallbackLabel) {
+  const unmastered = (pNodes || []).filter((n) => n.status !== "mastered");
+  const regular = unmastered.filter((n) => !n.isMarketGap);
+  const pick = regular.find((n) => n.status === "partial") || regular[0] || unmastered[0];
+  if (pick) {
+    const shortT = String(pick.title || "").replace(/（.*?）/g, "").slice(0, 18);
+    return { id: pick.id, label: `继续攻克 ${pick.code} ${shortT}` };
+  }
+  return { id: fallbackId, label: `重温精讲：${fallbackLabel}` };
+}
+
 export function renderBookshelfHeroHtml({ parts, chapters, nodes, progress, totalRealFigs, pdfCount }) {
   const volumes = (parts || []).slice(0, 4).map((part, idx) => {
     const theme = VOLUME_THEMES[idx] || VOLUME_THEMES[0];
@@ -105,12 +116,15 @@ export function renderBookshelfHeroHtml({ parts, chapters, nodes, progress, tota
     const pNodes = (nodes || []).filter((n) => n.partId === part.id);
     const mastered = pNodes.filter((n) => n.status === "mastered").length;
     const pct = Math.round((mastered / Math.max(1, pNodes.length)) * 100);
+    const dynNext = pickVolumeNextNode(pNodes, theme.featuredNoteId, theme.featuredNoteLabel);
     return {
       idx,
       part,
       theme,
       chapters: pChaps,
       firstChapId: pChaps[0]?.id || "chap-1",
+      nextNoteId: dynNext.id,
+      nextNoteLabel: dynNext.label,
       mastered,
       total: pNodes.length,
       pct,
@@ -277,8 +291,8 @@ export function renderBookshelfHeroHtml({ parts, chapters, nodes, progress, tota
                 <span>翻开 ${escapeHtml(active.theme.vol)} 章节地图</span>
                 <span class="pp-arrow">→</span>
               </button>
-              <button type="button" class="press-btn-ghost" id="pp-open-featured" data-book-note="${escapeHtml(active.theme.featuredNoteId)}">
-                <span>直达本卷精讲：${escapeHtml(active.theme.featuredNoteLabel)}</span>
+              <button type="button" class="press-btn-ghost" id="pp-open-featured" data-book-note="${escapeHtml(active.nextNoteId)}">
+                <span>${escapeHtml(active.nextNoteLabel)}</span>
               </button>
               <button type="button" class="press-btn-scroll mono" id="pp-scroll-sim">
                 <span>↓ 进入第二屏：Samwho 活体流量引擎</span>
@@ -322,12 +336,16 @@ export function mountBookshelf3D(root, { parts, chapters, nodes, onOpenChapter, 
   const volumes = (parts || []).slice(0, 4).map((part, idx) => {
     const theme = VOLUME_THEMES[idx] || VOLUME_THEMES[0];
     const pChaps = (chapters || []).filter((c) => c.partId === part.id);
+    const pNodes = (nodes || []).filter((n) => n.partId === part.id);
+    const dynNext = pickVolumeNextNode(pNodes, theme.featuredNoteId, theme.featuredNoteLabel);
     return {
       idx,
       part,
       theme,
       chapters: pChaps,
       firstChapId: pChaps[0]?.id || "chap-1",
+      nextNoteId: dynNext.id,
+      nextNoteLabel: dynNext.label,
     };
   });
 
@@ -473,8 +491,8 @@ export function mountBookshelf3D(root, { parts, chapters, nodes, onOpenChapter, 
       ppOpenVol.innerHTML = `<span>翻开 ${escapeHtml(vol.theme.vol)} 章节地图</span><span class="pp-arrow">→</span>`;
     }
     if (ppOpenFeatured) {
-      ppOpenFeatured.dataset.bookNote = vol.theme.featuredNoteId;
-      ppOpenFeatured.innerHTML = `<span>直达本卷精讲：${escapeHtml(vol.theme.featuredNoteLabel)}</span>`;
+      ppOpenFeatured.dataset.bookNote = vol.nextNoteId;
+      ppOpenFeatured.innerHTML = `<span>${escapeHtml(vol.nextNoteLabel)}</span>`;
     }
 
     updateTargets();

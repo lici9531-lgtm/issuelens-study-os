@@ -18,9 +18,10 @@
 import { renderConceptDiagram } from "./diagrams.js";
 import { mountSingleLab, stopLabAnimations } from "./labs.js";
 import { highlightCode } from "./highlighter.js";
-import { buildAntigravityGrillPrompt, copyTextWithFallback } from "./quick_capture.js";
+import { buildAntigravityGrillPrompt, buildFeynmanKidTutorPrompt, copyTextWithFallback } from "./quick_capture.js";
 import { mountStepperWidget, cleanupSteppers } from "./steppers.js";
 import { escapeHtml } from "./utils.js";
+import { annotateGlossaryInContainer, initGlossaryPopover } from "./glossary.js";
 
 let activeScrollCleanup = null;
 
@@ -210,6 +211,20 @@ export function renderStudyNote(container, node, allNodes, actions) {
     rich.sourceBadge && !/^IssueLens/i.test(rich.sourceBadge) ? rich.sourceBadge : "",
   ].filter(Boolean);
 
+  // Dual-Perspective Learner Mode ("kid" = 12-year-old beginner on-ramp, "pro" = expert fast review)
+  const savedLearner = localStorage.getItem("issuelens-learner-mode");
+  let learnerMode =
+    savedLearner === "kid" || savedLearner === "pro"
+      ? savedLearner
+      : node.status === "mastered"
+        ? "pro"
+        : "kid";
+
+  const prereqs = Array.isArray(node.prerequisites) ? node.prerequisites : [];
+  const unmetPrereqs = prereqs.filter((p) => p.status !== "mastered");
+  const isUnlearned = node.status === "todo";
+  const hasAcp = Boolean(actions.isAcpAvailable?.());
+
   // Local interactive states for Left Stage & 3-Tier Boss-Fight
   let activeChannel = stageChannels[0]?.id || "media";
   let manualPin = false;
@@ -232,11 +247,18 @@ export function renderStudyNote(container, node, allNodes, actions) {
           <button type="button" data-st="partial" aria-pressed="${node.status === "partial" ? "true" : "false"}" class="${node.status === "partial" ? "active" : ""}">初过</button>
           <button type="button" data-st="mastered" aria-pressed="${node.status === "mastered" ? "true" : "false"}" class="${node.status === "mastered" ? "active" : ""}">真过关</button>
         </div>
-        ${actions.isAcpAvailable?.() ? `<button type="button" class="note-acp-pill mono" id="btn-note-acp-grill" title="调用本机官方反重力 3 轮实时拷打">✦ 3轮拷打</button>` : ""}
+        ${
+          isUnlearned
+            ? `<button type="button" class="note-acp-pill tutor-pill mono" id="${hasAcp ? "btn-note-acp-tutor" : "btn-note-tutor-prompt-top"}" title="让 AI 把你当 12 岁孩子从 0 黑话讲到专家级">🎓 小白私教</button>`
+            : `<button type="button" class="note-acp-pill mono" id="${hasAcp ? "btn-note-acp-grill" : "btn-note-grill-prompt-top"}" title="开启大厂 3 轮递进拷打验收">✦ 3轮拷打</button>`
+        }
         <details class="note-more-menu" id="note-more-menu">
-          <summary class="note-more-btn" aria-label="更多学习操作" title="拷打 Prompt、追加笔记与补充资料">···</summary>
+          <summary class="note-more-btn" aria-label="更多学习操作" title="小白私教、拷打 Prompt、追加笔记与补充资料">···</summary>
           <div class="note-more-pop">
-            <button type="button" id="btn-note-grill-prompt">复制反重力 3 轮拷打 Prompt</button>
+            ${hasAcp ? `<button type="button" id="btn-note-acp-tutor-menu">🎓 本机反重力 · 12岁小白私教</button>` : ""}
+            <button type="button" id="btn-note-tutor-prompt">复制「12岁小白 → 专家」教学 Prompt</button>
+            ${hasAcp ? `<button type="button" id="btn-note-acp-grill-menu">✦ 本机反重力 · 3轮面试拷打</button>` : ""}
+            <button type="button" id="btn-note-grill-prompt">复制「3 轮大厂面试拷打」Prompt</button>
             <button type="button" id="btn-note-append-chat">+ 追加聊天笔记到此节</button>
             <button type="button" id="btn-sticky-import">导入 PDF / MD 补充资料</button>
           </div>
@@ -245,20 +267,67 @@ export function renderStudyNote(container, node, allNodes, actions) {
     </div>
 
     <!-- UNIFIED ROCK-STEADY NOTE CONTAINER (Zero horizontal jump across Tab 1 / Tab 2 / Tab 3!) -->
-    <div class="note-page-wrap ${readerMode === "focus" ? "focus-mode" : ""}" id="scrolly-shell">
-      <!-- 3-SECOND ANCHOR HEADER: Quiet Eyebrow -> H1 -> 1-Sentence TL;DR -> Collapsible Gold Script -->
+    <div class="note-page-wrap ${readerMode === "focus" ? "focus-mode" : ""} learner-${learnerMode}" id="scrolly-shell">
+      <!-- 3-SECOND ANCHOR HEADER: Quiet Eyebrow + Perspective Toggle -> H1 -> Prereq Hint -> 12yo Starter / TL;DR -> Gold Script -->
       <header class="note-hero unified-note-hero" data-stage-cue="${pickCue(hasRealImgs ? "media" : "stepper")}">
-        <div class="note-eyebrow-line mono">
-          <span>${escapeHtml(eyebrowParts.join(" · "))}</span>
-          ${node.interviewFreq === "S" ? `<span class="eyebrow-s-pill">S 级必考</span>` : ""}
-          ${node.isMarketGap ? `<span class="eyebrow-gap-pill">2026 真题</span>` : ""}
+        <div class="note-eyebrow-row">
+          <div class="note-eyebrow-line mono" style="margin-bottom:0;">
+            <span>${escapeHtml(eyebrowParts.join(" · "))}</span>
+            ${node.interviewFreq === "S" ? `<span class="eyebrow-s-pill">S 级必考</span>` : ""}
+            ${node.isMarketGap ? `<span class="eyebrow-gap-pill">2026 真题</span>` : ""}
+          </div>
+          <div class="learner-mode-seg mono" id="note-learner-seg" role="group" aria-label="讲解深度视角切换">
+            <button type="button" data-learner-mode="kid" aria-pressed="${learnerMode === "kid" ? "true" : "false"}" class="${learnerMode === "kid" ? "active" : ""}" title="先看 12 岁 0 黑话大白话类比 + 3 行小例子">小白启蒙</button>
+            <button type="button" data-learner-mode="pro" aria-pressed="${learnerMode === "pro" ? "true" : "false"}" class="${learnerMode === "pro" ? "active" : ""}" title="折叠白话类比，直奔 5 秒直觉与面试考纲">专家速通</button>
+          </div>
         </div>
         <h1 class="note-h1">${escapeHtml(cleanZhTitle(node.title))}</h1>
 
         ${
+          unmetPrereqs.length > 0
+            ? `<div class="prereq-strip mono">
+                 <span class="prereq-lbl">建议先懂前置：</span>
+                 ${unmetPrereqs
+                   .map(
+                     (p) =>
+                       `<button type="button" class="prereq-chip" data-jump="${escapeHtml(p.id)}">${escapeHtml(p.week)} ${escapeHtml(p.code)} ${escapeHtml(cleanZhTitle(p.title).slice(0, 16))}${p.title.length > 16 ? "…" : ""} →</button>`
+                   )
+                   .join("")}
+               </div>`
+            : ""
+        }
+
+        ${
+          rich.kidAnalogy
+            ? `<div class="feynman-kid-stage" id="feynman-kid-stage" ${learnerMode === "pro" ? "hidden" : ""}>
+                 <div class="feynman-kid-head">
+                   <span class="feynman-kicker mono">第 1 阶 · 12 岁 0 黑话秒懂</span>
+                   <span class="feynman-gloss-tip mono">带虚线的词点一下就能看白话翻译</span>
+                 </div>
+                 <div class="feynman-kid-body">${renderParagraphs(rich.kidAnalogy)}</div>
+                 ${
+                   rich.tinyExample
+                     ? `<div class="feynman-tiny-box">
+                          <div class="feynman-tiny-lbl mono">第 2 阶 · 3 行小数字眼见为实</div>
+                          <div class="feynman-tiny-body">${renderParagraphs(rich.tinyExample)}</div>
+                        </div>`
+                     : ""
+                 }
+               </div>
+               <details class="feynman-kid-collapsed" id="feynman-kid-collapsed" ${learnerMode === "pro" ? "" : "hidden"}>
+                 <summary class="mono">12 岁大白话类比与 3 行小例子</summary>
+                 <div class="feynman-kid-body" style="padding:10px 14px 12px;">
+                   ${renderParagraphs(rich.kidAnalogy)}
+                   ${rich.tinyExample ? `<div class="feynman-tiny-box" style="margin-top:10px;"><div class="feynman-tiny-lbl mono">3 行小数字眼见为实</div><div class="feynman-tiny-body">${renderParagraphs(rich.tinyExample)}</div></div>` : ""}
+                 </div>
+               </details>`
+            : ""
+        }
+
+        ${
           rich.intuition && rich.intuition.trim()
             ? `<div class="tldr-anchor">
-                 <div class="tldr-kicker mono">5 秒核心直觉</div>
+                 <div class="tldr-kicker mono">5 秒核心直觉 · 工程正名</div>
                  <div class="tldr-text">${renderParagraphs(rich.intuition)}</div>
                </div>`
             : ""
@@ -904,6 +973,7 @@ export function renderStudyNote(container, node, allNodes, actions) {
           renderBossTreeAndHud();
         });
       });
+      annotateGlossaryInContainer(treeHost);
     }
 
     if (hudHost && totalTiers > 0) {
@@ -1162,15 +1232,33 @@ export function renderStudyNote(container, node, allNodes, actions) {
     });
   });
 
-  // Official Local `agy acp` Live 3-Round Grilling + Copy Prompt Fallback + Append Chat Note
+  // Dual-Mode AI Teacher: 12-Year-Old Feynman Tutor (learn first!) + 3-Round Interviewer (verify after!)
+  const triggerAcpTutor = () => {
+    closeNoteMore();
+    actions.openAcpDrawer?.({
+      fresh: true,
+      nodeId: node.id,
+      title: `🎓 12岁小白私教 · ${node.week} ${node.code}`,
+      initialPrompt: buildFeynmanKidTutorPrompt(node, { acpReadOnly: true }),
+      displayPrompt: `【开启 12 岁小白 → 专家 4 步教学】${node.week} ${node.code} ${cleanZhTitle(node.title)}`,
+      autoSend: true,
+    });
+  };
+  const triggerCopyTutor = () => {
+    closeNoteMore();
+    actions.copyText?.(
+      buildFeynmanKidTutorPrompt(node),
+      "✓ 已复制「12 岁小白 → 专家」4 步私教 Prompt！粘进反重力窗口即可零黑话一步步学会"
+    );
+  };
   const triggerAcpGrill = () => {
     closeNoteMore();
     actions.openAcpDrawer?.({
       fresh: true,
       nodeId: node.id,
-      title: `${node.week} · ${node.code} ${node.title}`,
+      title: `${node.week} · ${node.code} ${cleanZhTitle(node.title)}`,
       initialPrompt: buildAntigravityGrillPrompt(node, { acpReadOnly: true }),
-      displayPrompt: `【开启 3 轮大厂实时拷打】${node.week} ${node.code} ${node.title}`,
+      displayPrompt: `【开启 3 轮大厂实时拷打】${node.week} ${node.code} ${cleanZhTitle(node.title)}`,
       autoSend: true,
     });
   };
@@ -1181,14 +1269,42 @@ export function renderStudyNote(container, node, allNodes, actions) {
       "✓ 已复制三连拷打 Prompt！直接粘进反重力聊天框即可用订阅做真人级追问"
     );
   };
+  container.querySelector("#btn-note-acp-tutor")?.addEventListener("click", triggerAcpTutor);
+  container.querySelector("#btn-note-acp-tutor-menu")?.addEventListener("click", triggerAcpTutor);
+  container.querySelector("#btn-note-tutor-prompt")?.addEventListener("click", triggerCopyTutor);
+  container.querySelector("#btn-note-tutor-prompt-top")?.addEventListener("click", triggerCopyTutor);
   container.querySelector("#btn-note-acp-grill")?.addEventListener("click", triggerAcpGrill);
+  container.querySelector("#btn-note-acp-grill-menu")?.addEventListener("click", triggerAcpGrill);
   container.querySelector("#btn-note-acp-grill-inline")?.addEventListener("click", triggerAcpGrill);
   container.querySelector("#btn-note-grill-prompt")?.addEventListener("click", triggerCopyGrill);
+  container.querySelector("#btn-note-grill-prompt-top")?.addEventListener("click", triggerCopyGrill);
   container.querySelector("#btn-note-grill-prompt-inline")?.addEventListener("click", triggerCopyGrill);
   container.querySelector("#btn-note-append-chat")?.addEventListener("click", () => {
     closeNoteMore();
     actions.openQuickCapture?.({ mode: "append", targetNodeId: node.id });
   });
+
+  // Perspective Toggle ("小白启蒙" <-> "专家速通")
+  const learnerBtns = Array.from(container.querySelectorAll("[data-learner-mode]"));
+  const kidStageEl = container.querySelector("#feynman-kid-stage");
+  const kidCollapsedEl = container.querySelector("#feynman-kid-collapsed");
+  learnerBtns.forEach((btn) => {
+    btn.addEventListener("click", () => {
+      learnerMode = btn.dataset.learnerMode === "pro" ? "pro" : "kid";
+      localStorage.setItem("issuelens-learner-mode", learnerMode);
+      learnerBtns.forEach((b) => {
+        const act = b.dataset.learnerMode === learnerMode;
+        b.classList.toggle("active", act);
+        b.setAttribute("aria-pressed", act ? "true" : "false");
+      });
+      if (kidStageEl) kidStageEl.hidden = learnerMode === "pro";
+      if (kidCollapsedEl) kidCollapsedEl.hidden = learnerMode !== "pro";
+    });
+  });
+
+  // Interactive "黑话翻译官" Glossary Tooltips across all rendered prose!
+  initGlossaryPopover();
+  annotateGlossaryInContainer(container);
 
   // Safe Copy Buttons (works on both localhost/HTTPS and non-HTTPS LAN/Tailscale HTTP)
   container.querySelector("#btn-copy-code")?.addEventListener("click", async (e) => {

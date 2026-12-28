@@ -5412,3 +5412,332 @@ body.is-auth-locked .mobile-nav-backdrop {
 [data-theme="night"] .field-lbl {
   color: rgba(235, 240, 248, 0.84);
 }
+
+/* ============================================================================
+   V10.0 FEYNMAN PEDAGOGY OS — Sequential Plan · 12yo On-Ramp · Glossary Popover
+   ============================================================================ */
+
+/* 1. Sequential Daily Plan Pace Switcher & Transparent Backlog Bar */
+.df-pace-seg {
+  display: inline-flex;
+  padding: 2px;
+  border-radius: 8px;
+  background: var(--surface-subtle);
+  border: 1px solid var(--border);
+  gap: 2px;
+}
+.df-pace-seg button {
+  padding: 3.5px 9px;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--ink-muted);
+  font-size: 11px;
+  font-weight: 600;
+  cursor: pointer;
+}
+.df-pace-seg button.active {
+  background: var(--surface);
+  color: var(--ink);
+  box-shadow: var(--shadow-xs);
+}
+[data-theme="night"] .df-pace-seg button.active {
+  background: #232c40;
+  color: #f3f5f8;
+}
+
+.df-backlog-bar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 9px 14px;
+  margin-bottom: 14px;
+  border-radius: 10px;
+  background: var(--surface-subtle);
+  border: 1px solid var(--border);
+  font-size: 11.5px;
+  color: var(--ink-secondary);
+}
+.df-backlog-label {
+  color: var(--amber);
+  font-weight: 700;
+}
+.df-backlog-bar strong { color: var(--ink); }
+.df-backlog-details {
+  margin-left: auto;
+}
+.df-backlog-details > summary {
+  cursor: pointer;
+  color: var(--cobalt);
+  font-weight: 600;
+  list-style: none;
+}
+.df-backlog-details > summary::-webkit-details-marker { display: none; }
+.df-backlog-details[open] {
+  width: 100%;
+  margin-left: 0;
+  margin-top: 4px;
+}
+.df-backlog-pills {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 8px;
+}
+.df-backlog-pill {
+  padding: 4px 10px;
+  border-radius: 7px;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--ink-secondary);
+  font-size: 11.5px;
+  cursor: pointer;
+  transition: border-color 0.14s ease, color 0.14s ease;
+}
+.df-backlog-pill:hover {
+  border-color: var(--cobalt-border);
+  color: var(--cobalt);
+}
+.df-backlog-pill.more {
+  color: var(--cobalt);
+  font-weight: 600;
+}
+.df-full-schedule {
+  margin-top: 12px;
+  padding: 9px 14px;
+  border-radius: 10px;
+  background: var(--surface-subtle);
+  border: 1px dashed var(--border-strong);
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  font-size: 11.5px;
+  color: var(--ink-secondary);
+}
+.df-full-schedule strong { color: var(--ink); }
+
+/* 2. Dual-Perspective Reader Toggle + Prerequisite Strip + 12yo Feynman Starter */
+.note-eyebrow-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin-bottom: 10px;
+}
+.learner-mode-seg {
+  display: inline-flex;
+  padding: 2px;
+  border-radius: 8px;
+  background: var(--surface-subtle);
+  border: 1px solid var(--border);
+  gap: 2px;
+  flex-shrink: 0;
+}
+.learner-mode-seg button {
+  padding: 3.5px 10px;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--ink-muted);
+  font-size: 11.5px;
+  font-weight: 600;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.learner-mode-seg button.active {
+  background: var(--surface);
+  color: var(--sage);
+  box-shadow: var(--shadow-xs);
+}
+[data-theme="night"] .learner-mode-seg button.active {
+  background: #1d2837;
+  color: var(--sage);
+}
+
+.note-acp-pill.tutor-pill {
+  border-color: var(--sage-border);
+  background: var(--sage-soft);
+  color: var(--sage);
+}
+
+.prereq-strip {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: -4px 0 14px;
+  font-size: 11.5px;
+  color: var(--ink-muted);
+}
+.prereq-lbl {
+  color: var(--amber);
+  font-weight: 700;
+}
+.prereq-chip {
+  padding: 3px 9px;
+  border-radius: 7px;
+  border: 1px solid var(--amber-border);
+  background: var(--amber-soft);
+  color: var(--amber);
+  font-size: 11.5px;
+  font-weight: 600;
+  cursor: pointer;
+}
+.prereq-chip:hover { opacity: 0.86; }
+
+.feynman-kid-stage {
+  margin: 0 0 16px;
+  padding: 15px 18px;
+  border-radius: 13px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-left: 3px solid var(--cobalt);
+}
+.feynman-kid-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+.feynman-kicker {
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  color: var(--cobalt);
+}
+.feynman-gloss-tip {
+  font-size: 10.5px;
+  color: var(--ink-muted);
+}
+.feynman-kid-body {
+  font-size: 14.8px;
+  line-height: 1.85;
+  color: var(--ink);
+}
+.feynman-kid-body p { margin: 0 0 8px; }
+.feynman-kid-body p:last-child { margin-bottom: 0; }
+.feynman-tiny-box {
+  margin-top: 12px;
+  padding: 11px 14px;
+  border-radius: 10px;
+  background: var(--surface-subtle);
+  border: 1px solid var(--border);
+}
+.feynman-tiny-lbl {
+  font-size: 10.5px;
+  font-weight: 700;
+  color: var(--sage);
+  margin-bottom: 5px;
+  letter-spacing: 0.04em;
+}
+.feynman-tiny-body {
+  font-size: 13.6px;
+  line-height: 1.78;
+  color: var(--ink-secondary);
+}
+.feynman-tiny-body p { margin: 0 0 4px; }
+.feynman-tiny-body p:last-child { margin-bottom: 0; }
+
+.feynman-kid-collapsed {
+  margin: 0 0 14px;
+  border-radius: 10px;
+  border: 1px solid var(--border);
+  background: var(--surface-subtle);
+}
+.feynman-kid-collapsed > summary {
+  padding: 8px 14px;
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--cobalt);
+  cursor: pointer;
+  list-style: none;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+.feynman-kid-collapsed > summary::-webkit-details-marker { display: none; }
+.feynman-kid-collapsed > summary::after { content: "展开 ▾"; color: var(--ink-muted); }
+.feynman-kid-collapsed[open] > summary::after { content: "收起 ▴"; }
+
+/* 3. Global Interactive "黑话翻译官" Glossary Term + Floating Popover */
+.gloss-term {
+  display: inline;
+  padding: 0 1px;
+  margin: 0;
+  border: none;
+  border-bottom: 1.5px dotted var(--cobalt-border);
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  cursor: help;
+  transition: color 0.14s ease, border-color 0.14s ease, background 0.14s ease;
+}
+.gloss-term:hover,
+.gloss-term:focus-visible {
+  color: var(--cobalt);
+  border-bottom-color: var(--cobalt);
+  background: var(--cobalt-soft);
+  border-radius: 3px;
+  outline: none;
+}
+
+.glossary-popover {
+  position: fixed;
+  z-index: 140;
+  padding: 13px 15px;
+  border-radius: 13px;
+  background: var(--surface);
+  border: 1px solid var(--border-strong);
+  box-shadow: var(--shadow-lift);
+  color: var(--ink);
+  pointer-events: auto;
+  max-width: calc(100vw - 24px);
+}
+.glossary-popover[hidden] { display: none; }
+.gp-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 7px;
+}
+.gp-term {
+  font-size: 13px;
+  color: var(--ink);
+}
+.gp-tag {
+  font-size: 10px;
+  font-weight: 700;
+  padding: 2px 7px;
+  border-radius: 999px;
+  background: var(--cobalt-soft);
+  color: var(--cobalt);
+  border: 1px solid var(--cobalt-border);
+  flex-shrink: 0;
+}
+.gp-kid {
+  margin: 0 0 8px;
+  font-size: 13.2px;
+  line-height: 1.65;
+  color: var(--ink);
+}
+.gp-pro {
+  margin: 0;
+  padding-top: 7px;
+  border-top: 1px solid var(--border);
+  font-size: 11.8px;
+  line-height: 1.55;
+  color: var(--ink-muted);
+}
+.gp-pro strong { color: var(--ink-secondary); }
+
+@media (max-width: 720px) {
+  .feynman-kid-stage { padding: 13px 14px; }
+  .feynman-kid-body { font-size: 14px; line-height: 1.8; }
+  .feynman-gloss-tip { display: none; }
+  .df-backlog-details { margin-left: 0; width: 100%; }
+}

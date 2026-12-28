@@ -36,105 +36,221 @@ export async function copyTextWithFallback(text) {
   }
 }
 
+function weekRank(w) {
+  const m = String(w || "").match(/W(\d+)/i);
+  return m ? Number(m[1]) : 99;
+}
+
 /**
- * Compute the highest-ROI "Today's 15-Minute Study Path" dynamically from:
- * 1) 48h SRS due / Hot 100 blind-code debt
- * 2) Top priority unmastered S-tier (preferring real-interview gap or current week)
- * 3) 3-Minute Mock Interviewer targeting weak radar
+ * Pick the truly next sequential mainline node (NEVER jumps ahead to W05/W08 market gaps
+ * while earlier weeks W01/W02/W03 still have unfinished foundations!).
+ * Priority:
+ * 1) Earliest unfinished week (W01 -> W02 -> W03 -> ...)
+ * 2) Inside that week: unmet prerequisites or regular backbone (!isMarketGap) BEFORE 2026 reinforcement gaps,
+ *    except when a gap node itself is a prerequisite for the next chapter (e.g. kp-2.3.6 before kp-3.4.1).
+ * 3) Within same tier: partial ([~]) before todo, S before A before B.
+ */
+export function pickSequentialNextNode(nodes) {
+  const unmastered = (nodes || []).filter((n) => n.status !== "mastered");
+  if (!unmastered.length) return (nodes || [])[0] || null;
+
+  const nodeMap = new Map((nodes || []).map((n) => [n.id, n]));
+  const freqRank = { S: 0, A: 1, B: 2 };
+  const isPrereqMet = (n) =>
+    !Array.isArray(n.prerequisites) ||
+    n.prerequisites.every((p) => (nodeMap.get(p.id)?.status || p.status) === "mastered");
+
+  // Group by earliest week first
+  const minWeek = Math.min(...unmastered.map((n) => weekRank(n.week)));
+  const sameWeek = unmastered.filter((n) => weekRank(n.week) === minWeek);
+  const regularInWeek = sameWeek.filter((n) => !n.isMarketGap);
+  const pool = regularInWeek.length > 0 ? regularInWeek : sameWeek;
+
+  const sorted = [...pool].sort((a, b) => {
+    const pmDiff = Number(isPrereqMet(b)) - Number(isPrereqMet(a));
+    if (pmDiff !== 0) return pmDiff;
+    const stDiff = (a.status === "partial" ? 0 : 1) - (b.status === "partial" ? 0 : 1);
+    if (stDiff !== 0) return stDiff;
+    const fDiff = (freqRank[a.interviewFreq] ?? 2) - (freqRank[b.interviewFreq] ?? 2);
+    if (fDiff !== 0) return fDiff;
+    return String(a.code || "").localeCompare(String(b.code || ""), "zh-CN", { numeric: true });
+  });
+
+  // If the top pick has an unmet prerequisite in an earlier/same week, surface that prerequisite first!
+  const top = sorted[0];
+  if (top && Array.isArray(top.prerequisites)) {
+    const unmet = top.prerequisites.map((p) => nodeMap.get(p.id)).find((pn) => pn && pn.status !== "mastered");
+    if (unmet) return unmet;
+  }
+  return top;
+}
+
+/**
+ * Compute a scientifically ordered, honest Daily Study Plan:
+ * - Zero hardcoded jumps, zero ghost SRS for unstarted `todo` nodes, transparent earlier-week backlog!
+ * - Supports 2 pace modes: "light" (30 min: 1 debt + 1 mainline + 1 recall) vs "full" (2.5h real schedule).
  */
 export function renderDailyFocusHtml(appData) {
-  const { nodes = [], weakNodeIds = [], srsReviews = {}, hot100 = {} } = appData || {};
+  const { nodes = [], weakNodeIds = [], srsReviews = {}, hot100 = {}, progress = {}, resolvedBlindspots = [] } = appData || {};
   const nodeMap = new Map(nodes.map((n) => [n.id, n]));
   const nowSec = Math.floor(Date.now() / 1000);
+  const pace = localStorage.getItem("issuelens-daily-pace") === "full" ? "full" : "light";
 
-  // Step 1: Due 48h SRS or Hot 100 reviewed blind-code
-  let step1 = {
-    kicker: "STEP 01 · 5 MIN · 防遗忘清账",
-    title: "Hot 100 盲敲 1 题清账",
-    sub: "把黄色「看解 AC」盲敲升级为绿色真过关",
-    cta: "去盲敲 →",
-    actionAttr: 'data-df-view="hot100"',
-    tone: "amber",
-  };
   const hMap = hot100?.statusMap || {};
-  const dueSrsNode = Object.entries(srsReviews).find(([id, rec]) => rec && Number(rec.nextDueAt || 0) <= nowSec && nodeMap.has(id));
-  const dueSrsHot = Object.entries(srsReviews).find(([id, rec]) => rec && Number(rec.nextDueAt || 0) <= nowSec && hMap[id] === "reviewed");
-  const dueHot = Object.entries(hMap).find(([id, st]) => {
-    if (st !== "reviewed") return false;
-    const rec = srsReviews[id];
-    return !rec || Number(rec.nextDueAt || 0) <= nowSec;
-  });
-  if (dueSrsNode) {
-    const n = nodeMap.get(dueSrsNode[0]);
+  const reviewedHotList = Object.entries(hMap)
+    .filter(([, st]) => st === "reviewed")
+    .map(([id]) => id);
+  const openBlindspots = (progress?.blindspots || []).filter((b) => !resolvedBlindspots.includes(b.id));
+
+  // Filter SRS strictly to ACTUALLY STUDIED nodes (status !== "todo") — zero ghost reviews!
+  const dueSrsNodes = Object.entries(srsReviews)
+    .filter(([id, rec]) => {
+      if (!rec || Number(rec.nextDueAt || 0) > nowSec) return false;
+      const n = nodeMap.get(id);
+      return Boolean(n && n.status !== "todo");
+    })
+    .map(([id]) => nodeMap.get(id));
+
+  const partialNodes = nodes.filter((n) => n.status === "partial").sort((a, b) => weekRank(a.week) - weekRank(b.week));
+  const mainlinePick = pickSequentialNextNode(nodes);
+  const activeWeekNum = mainlinePick ? weekRank(mainlinePick.week) : 1;
+  const activeWeekLabel = mainlinePick?.week || "W01";
+
+  // Earlier + current-week real unmastered count
+  const backlogNodes = nodes
+    .filter((n) => n.status !== "mastered" && weekRank(n.week) <= Math.max(3, activeWeekNum))
+    .sort((a, b) => weekRank(a.week) - weekRank(b.week));
+
+  // Step 1: Clear earliest real debt (real due SRS -> Hot 100 blind-code -> [~] partial -> open blindspot)
+  let step1;
+  if (dueSrsNodes.length > 0) {
+    const n = dueSrsNodes[0];
     step1 = {
-      kicker: "STEP 01 · 5 MIN · 48H 到期复测",
-      title: `${n.code} ${n.title}`,
-      sub: "间隔重复到期，脱稿复述一遍再点过关",
+      kicker: `STEP 01 · 清前面复测账（到期 ${dueSrsNodes.length} 项）`,
+      title: `${n.week} ${n.code} ${n.title}`,
+      sub: "已到 48h 遗忘点：不看正文先用自己的话讲一遍，过关再标绿",
       cta: "立即复测 →",
       actionAttr: `data-df-note="${escapeHtml(n.id)}"`,
       tone: "amber",
     };
-  } else if (dueSrsHot || dueHot) {
-    const hotTitle = dueSrsHot ? dueSrsHot[0] : dueHot[0];
+  } else if (reviewedHotList.length > 0) {
     step1 = {
-      kicker: "STEP 01 · 5 MIN · 48H 盲敲清账",
-      title: hotTitle,
-      sub: "先看解过的题目已到 48h 盲敲节点，不看题解手写一遍",
-      cta: "去 Hot 100 打卡 →",
+      kicker: `STEP 01 · 清算法盲敲账（积压 ${reviewedHotList.length} 题）`,
+      title: reviewedHotList[0],
+      sub: `前面看解过的 ${reviewedHotList.length} 道题（${reviewedHotList.slice(0, 2).join(" / ")}）先不看题解手敲一遍`,
+      cta: "去 Hot 100 盲敲 →",
       actionAttr: 'data-df-view="hot100"',
       tone: "amber",
     };
+  } else if (partialNodes.length > 0) {
+    const n = partialNodes[0];
+    step1 = {
+      kicker: `STEP 01 · 收尾初过 [~]（剩 ${partialNodes.length} 篇）`,
+      title: `${n.week} ${n.code} ${n.title}`,
+      sub: "先收尾前面卡在「初过」的知识点，彻底消化再开新章",
+      cta: "收尾过关 →",
+      actionAttr: `data-df-note="${escapeHtml(n.id)}"`,
+      tone: "amber",
+    };
+  } else {
+    step1 = {
+      kicker: "STEP 01 · 欠账已清零",
+      title: "太棒了！前面无积压盲敲与到期复测",
+      sub: "今天可以直接安心推进主线新课，学完顺手点「初过」排入 48h 复习",
+      cta: "查看 Hot 100 →",
+      actionAttr: 'data-df-view="hot100"',
+      tone: "sage",
+    };
   }
 
-  // Step 2: Top priority unmastered S-tier node (preferring W03/W04 or high-impact Market Gap!)
-  const sTodo = nodes.filter((n) => n.interviewFreq === "S" && n.status !== "mastered");
-  const priorityPick =
-    sTodo.find((n) => n.id === "kp-3.4.1") ||
-    sTodo.find((n) => n.isMarketGap) ||
-    sTodo[0] ||
-    nodes.find((n) => n.status !== "mastered") ||
-    nodes[0];
-  const step2 = priorityPick
+  // Step 2: Strict chronological & prerequisite-verified next mainline lesson (ZERO jumping!)
+  const unmetPrereq = (mainlinePick?.prerequisites || []).find((p) => (nodeMap.get(p.id)?.status || p.status) !== "mastered");
+  const step2 = mainlinePick
     ? {
-        kicker: `STEP 02 · 7 MIN · ${priorityPick.isMarketGap ? "S 级真题补漏" : "S 级高频必考"}`,
-        title: `${priorityPick.week} ${priorityPick.code} ${priorityPick.title}`,
-        sub: priorityPick.isMarketGap
-          ? "2025–2026 企业面经高频盲区，直接补齐大厂一面短板"
-          : "精读 4 步交互图解 + 红绿 Diff，并用反重力三连拷打验收",
-        cta: "进入精读 →",
-        actionAttr: `data-df-note="${escapeHtml(priorityPick.id)}"`,
+        kicker: `STEP 02 · 按顺序推进 ${mainlinePick.week}（绝不跳级）`,
+        title: `${mainlinePick.week} ${mainlinePick.code} ${mainlinePick.title}`,
+        sub: unmetPrereq
+          ? `建议先看前置 ${unmetPrereq.code}；进页默认「小白启蒙」先用 12 岁大白话看懂`
+          : mainlinePick.status === "todo"
+            ? "未学新课：进页先看「12 岁秒懂大白话 + 3 行小例子」，再开小白私教一步步讲透"
+            : "继续攻克当前最早未封关周次的主线核心，补齐基础绝不跳过",
+        cta: mainlinePick.status === "todo" ? "用 12 岁白话开读 →" : "继续攻克 →",
+        actionAttr: `data-df-note="${escapeHtml(mainlinePick.id)}"`,
         tone: "cobalt",
       }
     : null;
 
-  // Step 3: 3-Min Mock Interviewer targeting weak radar
+  // Step 3: Anti-self-deception verification (targets weak radar or open blindspots)
   const weakCnt = weakNodeIds.length;
   const step3 = {
-    kicker: "STEP 03 · 3 MIN · 反自嗨抽考",
-    title: weakCnt > 0 ? `复测 ${weakCnt} 项薄弱雷达节点` : "开启 1 轮 3 分钟模拟面试官",
-    sub: weakCnt > 0 ? "3 道连环追问 + 1 道代码找茬，把红点逐个打绿" : "拒绝假会：脱稿敲下核心关键词验证真实采分率",
-    cta: "开始抽考 →",
-    actionAttr: 'data-df-view="mock"',
+    kicker: pace === "full" ? "STEP 03 · 35 MIN · 验收与错题销账" : "STEP 03 · 5 MIN · 费曼开口验收",
+    title:
+      weakCnt > 0
+        ? `消灭 ${weakCnt} 项模面薄弱雷达`
+        : openBlindspots.length > 0
+          ? `核销 ${openBlindspots.length} 条历史模面错题`
+          : "开启 1 轮 3 分钟模拟面试官",
+    sub:
+      weakCnt > 0
+        ? "先用大白话讲透，再脱稿写关键词把红点逐个打绿"
+        : openBlindspots.length > 0
+          ? `首要盲区：${openBlindspots[0].title}`
+          : "用「能给 12 岁孩子讲懂」的标准检验今天刚学的 1 节",
+    cta: openBlindspots.length > 0 && weakCnt === 0 ? "定位首要盲区 →" : "开始抽考 →",
+    actionAttr:
+      openBlindspots.length > 0 && weakCnt === 0 && openBlindspots[0].relatedNodeId
+        ? `data-df-note="${escapeHtml(openBlindspots[0].relatedNodeId)}"`
+        : 'data-df-view="mock"',
     tone: "sage",
   };
 
   const sMastered = nodes.filter((n) => n.interviewFreq === "S" && n.status === "mastered").length;
   const sTotal = Math.max(1, nodes.filter((n) => n.interviewFreq === "S").length);
-  const gapCount = nodes.filter((n) => n.isMarketGap).length;
+
+  // Full 2.5h Mode extra backlog breakdown pills so user sees EVERY earlier gap transparently!
+  const backlogPreview = backlogNodes.slice(0, 6);
 
   return `
-    <section class="daily-focus-strip reveal-on-scroll" aria-label="今日 15 分钟最短通关路径">
+    <section class="daily-focus-strip reveal-on-scroll" id="daily-focus-strip" aria-label="科学顺序每日学习计划">
       <div class="df-head">
         <div>
-          <span class="eyebrow mono" style="margin-bottom:3px;">DAILY 15-MIN FOCUS · 拒绝假会最短闭环</span>
-          <h2 class="df-title">今日 15 分钟高回报通关路径</h2>
+          <span class="eyebrow mono" style="margin-bottom:3px;">SEQUENTIAL STUDY PLAN · 先清前面欠账 · 绝不跳级</span>
+          <h2 class="df-title">今日科学学习路径（当前主线锚定 ${escapeHtml(activeWeekLabel)}）</h2>
         </div>
         <div class="df-meta mono">
-          <span>S 级真考频掌握 <strong style="color:var(--sage);">${sMastered}/${sTotal}</strong></span>
-          <span>·</span>
-          <span>已注入 <strong>${gapCount}</strong> 篇 2025–2026 大厂面经补漏</span>
-          <button type="button" class="pill-action" id="df-open-capture">⚡ 速记入库 (⌘J)</button>
+          <div class="df-pace-seg" role="group" aria-label="学习节奏切换">
+            <button type="button" class="${pace === "light" ? "active" : ""}" data-df-pace="light" aria-pressed="${pace === "light" ? "true" : "false"}">轻量 30min</button>
+            <button type="button" class="${pace === "full" ? "active" : ""}" data-df-pace="full" aria-pressed="${pace === "full" ? "true" : "false"}">完整 2.5h</button>
+          </div>
+          <span>S 级 <strong style="color:var(--sage);">${sMastered}/${sTotal}</strong></span>
+          <button type="button" class="pill-action" id="df-open-capture">速记 (⌘J)</button>
         </div>
+      </div>
+
+      <!-- Honest Backlog Bar: Never hide earlier unfinished work! -->
+      <div class="df-backlog-bar mono">
+        <span class="df-backlog-label">前面欠账全景：</span>
+        <span>W01–${escapeHtml(activeWeekNum <= 3 ? "W03" : activeWeekLabel)} 未过关 <strong>${backlogNodes.length}</strong> 篇</span>
+        <span>·</span>
+        <span>Hot 100 待盲敲 <strong>${reviewedHotList.length}</strong> 题</span>
+        <span>·</span>
+        <span>待销账错题 <strong>${openBlindspots.length}</strong> 条</span>
+        ${
+          backlogPreview.length > 0
+            ? `<details class="df-backlog-details">
+                 <summary>展开清单</summary>
+                 <div class="df-backlog-pills">
+                   ${backlogPreview
+                     .map(
+                       (n) =>
+                         `<button type="button" class="df-backlog-pill" data-df-note="${escapeHtml(n.id)}">${escapeHtml(n.week)} ${escapeHtml(n.code)} ${escapeHtml(n.title.slice(0, 18))}${n.title.length > 18 ? "…" : ""}</button>`
+                     )
+                     .join("")}
+                   ${backlogNodes.length > 6 ? `<button type="button" class="df-backlog-pill more" data-df-view="handbook">查看全部 ${backlogNodes.length} 篇 →</button>` : ""}
+                 </div>
+               </details>`
+            : ""
+        }
       </div>
 
       <div class="df-grid">
@@ -151,8 +267,45 @@ export function renderDailyFocusHtml(appData) {
           )
           .join("")}
       </div>
+
+      ${
+        pace === "full"
+          ? `<div class="df-full-schedule mono">
+               <span>今日 2.5h 分配建议：</span>
+               <span>① 工程实战 <strong>1.5h</strong>（围绕 ${escapeHtml(activeWeekLabel)} 写代码跑通）</span>
+               <span>·</span>
+               <span>② 算法盲敲 <strong>40m</strong>（优先清 ${reviewedHotList.length} 道黄灯题）</span>
+               <span>·</span>
+               <span>③ 费曼复述 <strong>20m</strong>（用 12 岁大白话讲透今日 1 节）</span>
+             </div>`
+          : ""
+      }
     </section>
   `;
+}
+
+/**
+ * Build a Feynman 12-Year-Old Beginner-to-Expert Interactive Tutor Prompt
+ * (teaches step-by-step from 0 jargon -> tiny example -> real terms -> IssueLens mastery!).
+ */
+export function buildFeynmanKidTutorPrompt(node, opts = {}) {
+  const rich = node?.rich || {};
+  const closingStep = opts.acpReadOnly
+    ? `第 4 步验收完后，帮我用极简结构化笔记总结我刚才用大白话复述出的核心收获（当前为只读纯聊天教学模式，请勿调用文件或命令工具，我会点底部按钮一键存回节点 ${node.id}）。`
+    : `第 4 步验收完后，如果我提出新的好类比或踩坑点，请调用 issuelens-sync 技能以 mode="append" 帮我追加存回节点 ${node.id}。`;
+  return [
+    `请你扮演世界上最会讲课的费曼式导师，把我当成一个聪明但零基础的 **12 岁孩子**，目标是用最容易听懂的方式，一步步把我教成【${node.week} ${node.code} ${node.title}】这个知识点的真正专家！`,
+    `请严格遵守以下 4 步教学节奏（**每次只讲 1 步，讲完停下来问我“听懂了吗 / 猜猜下一步会发生什么”，等我回复后再进下一步，绝不一次倒一堆大字！**）：`,
+    `1. **第 1 步 · 0 黑话生活类比**：完全禁止出现任何未解释的英文缩写或专业术语！先用一个 12 岁孩子一听就笑出来的日常生活故事，讲清“为什么需要这个东西、没有它会出什么糗事”。`,
+    `2. **第 2 步 · 3 行小数字眼见为实**：举一个只有 3–4 行的小数字或小表格例子，带着我亲手算一遍/推一遍，让我真正“看见”它是怎么工作的。`,
+    `3. **第 3 步 · 专业黑话对号入座**：把刚才生活故事里的角色，和真实工程/面试里的英文专业名词一一连线（告诉我“哦！原来刚才的草稿纸就是 Redo Log！”）。`,
+    `4. **第 4 步 · 跃迁到 IssueLens 专家级 & 费曼反讲**：带我扫一眼 1 个真实生产翻车代码，然后让我用自己的大白话复述给你听，你帮我打分并补全最后一块拼图。`,
+    rich.kidAnalogy ? `（背景参考：本节核心画面可围绕「${rich.kidAnalogy.slice(0, 80)}…」展开或换更生动的新比喻）` : "",
+    closingStep,
+    `现在请开始**第 1 步（0 黑话生活类比）**吧！`,
+  ]
+    .filter(Boolean)
+    .join("\n");
 }
 
 /**

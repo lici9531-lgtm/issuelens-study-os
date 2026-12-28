@@ -529,14 +529,33 @@ function renderHome(root) {
   });
   mountHomeReveals(root);
 
-  // Wire Daily 15-Min Focus Strip actions
-  root.querySelectorAll("[data-df-note]").forEach((btn) => {
-    btn.addEventListener("click", () => actions.openNote(btn.dataset.dfNote));
-  });
-  root.querySelectorAll("[data-df-view]").forEach((btn) => {
-    btn.addEventListener("click", () => actions.switchView(btn.dataset.dfView));
-  });
-  root.querySelector("#df-open-capture")?.addEventListener("click", () => actions.openQuickCapture());
+  // Wire Sequential Daily Focus Strip actions & 2-Pace Switcher (30min vs 2.5h)
+  const bindDailyFocusEvents = (scope) => {
+    scope.querySelectorAll("[data-df-note]").forEach((btn) => {
+      btn.addEventListener("click", () => actions.openNote(btn.dataset.dfNote));
+    });
+    scope.querySelectorAll("[data-df-view]").forEach((btn) => {
+      btn.addEventListener("click", () => actions.switchView(btn.dataset.dfView));
+    });
+    scope.querySelector("#df-open-capture")?.addEventListener("click", () => actions.openQuickCapture());
+    scope.querySelectorAll("[data-df-pace]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        localStorage.setItem("issuelens-daily-pace", btn.dataset.dfPace);
+        const strip = root.querySelector("#daily-focus-strip");
+        if (strip) {
+          const tmp = document.createElement("div");
+          tmp.innerHTML = renderDailyFocusHtml(appData).trim();
+          const fresh = tmp.firstElementChild;
+          if (fresh) {
+            fresh.classList.add("is-revealed");
+            strip.replaceWith(fresh);
+            bindDailyFocusEvents(fresh);
+          }
+        }
+      });
+    });
+  };
+  bindDailyFocusEvents(root);
 
   // Wire 48h SRS Queue & Hot 100 quick actions
   root.querySelectorAll("[data-srs-pass]").forEach((btn) => {
@@ -603,7 +622,9 @@ function renderMetroNodesHtml(allChapNodes) {
               const stLabel = n.status === "mastered" ? "真过关" : n.status === "partial" ? "初过" : "待学";
               const imgCount = countValidRealImages(n);
               const readMin = n.rich?.readingMin || 6;
+              const unmetPrereq = (n.prerequisites || []).find((p) => p.status !== "mastered");
               const attrs = [
+                unmetPrereq ? `先懂 ${unmetPrereq.code}` : "",
                 `${readMin}m`,
                 imgCount ? `原图×${imgCount}` : "",
                 n.labId ? "沙箱" : "",
@@ -611,7 +632,7 @@ function renderMetroNodesHtml(allChapNodes) {
               ]
                 .filter(Boolean)
                 .join(" · ");
-              const oneLine = stripInlineMd(n.rich?.intuition || "").replace(/\s+/g, " ").trim();
+              const oneLine = stripInlineMd(n.rich?.kidAnalogy || n.rich?.intuition || "").replace(/\s+/g, " ").trim();
               const cleanTitle = String(n.title || "").replace(/([、，。；：！？])\s+/g, "$1");
               return `
               <article class="lesson-row-item is-${escapeHtml(n.status)}" tabindex="0" role="button" aria-label="打开 ${escapeHtml(n.code)} ${escapeHtml(cleanTitle)}" data-open-note="${escapeHtml(n.id)}">
