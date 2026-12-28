@@ -1,10 +1,10 @@
 /**
  * IssueLens 研习手账 — Lightweight Static Shell Service Worker
  * - Caches static shell assets (HTML/CSS/JS/icons/covers) with stale-while-revalidate for fast repeat loads
- * - NEVER caches authenticated /api/* or private /assets/imported/* / /assets/pdf_figs/* responses
+ * - NEVER caches authenticated /api/* or private /assets/imported/* / /assets/pdf_figs/* / /assets/studio_figs/* responses
  */
 
-const CACHE_NAME = "issuelens-shell-v5";
+const CACHE_NAME = "issuelens-shell-v6";
 const SHELL_ASSETS = [
   "/",
   "/index.html",
@@ -53,7 +53,8 @@ self.addEventListener("fetch", (event) => {
   if (
     url.pathname.startsWith("/api/") ||
     url.pathname.startsWith("/assets/imported/") ||
-    url.pathname.startsWith("/assets/pdf_figs/")
+    url.pathname.startsWith("/assets/pdf_figs/") ||
+    url.pathname.startsWith("/assets/studio_figs/")
   ) {
     return;
   }

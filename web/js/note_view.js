@@ -179,11 +179,49 @@ export function renderStudyNote(container, node, allNodes, actions) {
   // Reader mode preference ("split" vs "focus")
   let readerMode = localStorage.getItem("issuelens-reader-mode") === "focus" ? "focus" : "split";
 
-  // Left Sticky Visual Stage: PURE VISUAL ONLY (zero text duplication!)
+  // Left Sticky Visual Stage: PURE VISUAL ONLY — default to HD Infographic FIRST so every node opens visually!
   const hasStepper = Boolean(stepper && Array.isArray(stepper.steps) && stepper.steps.length > 0);
   const stageChannels = [];
-  if (hasStepper) stageChannels.push({ id: "stepper", label: "交互步进" });
-  stageChannels.push({ id: "media", label: hasRealImgs ? `原图 (${realImgs.length})` : "概念图解" });
+  if (hasRealImgs) {
+    stageChannels.push({ id: "media", label: realImgs.length > 1 ? `高清图解 (${realImgs.length})` : "高清图解" });
+    if (hasStepper) stageChannels.push({ id: "stepper", label: "交互步进" });
+  } else {
+    if (hasStepper) stageChannels.push({ id: "stepper", label: "交互步进" });
+    stageChannels.push({ id: "media", label: "概念图解" });
+  }
+
+  const detectStepMeta = (sec, idx) => {
+    const t = String(sec?.title || "");
+    if (/坑|避坑|反例|死穴|陷阱|翻车|误区|泄露|防线|拦截|安全|限流/.test(t)) {
+      return { tone: "pitfall", label: "高频避坑" };
+    }
+    if (/实战|落地|项目|工程|演进|调优|部署|排障|复盘|面试|扩容/.test(t)) {
+      return { tone: "practice", label: "工程落地" };
+    }
+    if (idx === 0 || /痛点|直觉|为什么|本质|场景|对比/.test(t)) {
+      return { tone: "intuition", label: "痛点直觉" };
+    }
+    return { tone: "mechanism", label: "核心机制" };
+  };
+
+  const renderInlineFigure = (img, extraCls = "") => `
+    <figure class="editorial-inline-figure ${extraCls}">
+      <div class="editorial-fig-frame">
+        <img
+          class="real-diagram-img"
+          src="${escapeHtml(img.src)}"
+          alt="${escapeHtml(img.caption)}"
+          loading="lazy"
+          tabindex="0"
+          role="button"
+          aria-label="放大查看：${escapeHtml(img.caption)}"
+          data-zoom-src="${escapeHtml(img.src)}"
+          data-zoom-cap="${escapeHtml(img.caption)}"
+        />
+        <button type="button" class="editorial-fig-zoom mono" data-zoom-src="${escapeHtml(img.src)}" data-zoom-cap="${escapeHtml(img.caption)}">放大看图 ↗</button>
+      </div>
+      <figcaption>${escapeHtml(img.caption)}</figcaption>
+    </figure>`;
 
   const pickCue = (preferred) => (stageChannels.some((c) => c.id === preferred) ? preferred : stageChannels[0]?.id || "media");
   const hasDeepContent = deepSections.length > 0 || Boolean(rich.comparison && Array.isArray(rich.comparison.headers) && Array.isArray(rich.comparison.rows));
@@ -443,55 +481,51 @@ export function renderStudyNote(container, node, allNodes, actions) {
             <!-- Inline Stepper Slot (Focus Mode or <= 1100px mobile) -->
             ${stepper ? `<div class="inline-stepper-wrap" id="inline-stepper-slot"></div>` : ""}
 
-            <!-- Inline HD Figures (shown in Focus Mode / Mobile; hidden in Desktop Split Mode to prevent duplicating Left Stage!) -->
-            ${
-              hasRealImgs
-                ? `
-              <section class="note-section inline-diagrams-only" id="sec-diagrams" data-stage-cue="media">
-                <div class="sec-h2-row">
-                  <h2 class="note-h2">高清原理图解</h2>
-                </div>
-                ${realImgs
-                  .map(
-                    (img) => `
-                  <figure class="diagram-figure">
-                    <img
-                      class="real-diagram-img"
-                      src="${escapeHtml(img.src)}"
-                      alt="${escapeHtml(img.caption)}"
-                      tabindex="0"
-                      role="button"
-                      aria-label="放大查看：${escapeHtml(img.caption)}"
-                      data-zoom-src="${escapeHtml(img.src)}"
-                      data-zoom-cap="${escapeHtml(img.caption)}"
-                    />
-                    <figcaption>${escapeHtml(img.caption)}</figcaption>
-                  </figure>`
-                  )
-                  .join("")}
-              </section>`
-                : ""
-            }
-
-            <!-- De-boxed Editorial Deep Sections + Comparison Table -->
+            <!-- De-boxed Editorial Deep Sections + Interleaved Visual Figures + Comparison Table -->
             ${
               hasDeepContent
-                ? `<section class="note-section" id="sec-deep" data-stage-cue="${pickCue("stepper")}">
+                ? `<section class="note-section" id="sec-deep" data-stage-cue="${pickCue(hasRealImgs ? "media" : "stepper")}">
                     <div class="sec-h2-row">
                       <h2 class="note-h2">核心原理拆解</h2>
-                      ${hasStepper ? `<button type="button" class="stage-cue-btn mono" data-pin-stage="stepper">看左侧动画 ↗</button>` : ""}
+                      <div style="display:flex;gap:8px;flex-wrap:wrap;">
+                        ${hasRealImgs ? `<button type="button" class="stage-cue-btn mono" data-zoom-src="${escapeHtml(realImgs[0].src)}" data-zoom-cap="${escapeHtml(realImgs[0].caption)}">全屏看原理图 ↗</button>` : ""}
+                        ${hasStepper ? `<button type="button" class="stage-cue-btn mono" data-pin-stage="stepper">看交互步进 ↗</button>` : ""}
+                      </div>
                     </div>
-                    <p class="note-sec-hint">按「生活直觉 → 底层机制 → 高频坑点 → 项目落地」循序讲透，本节下方所有面试追问都能在这里找到答案。</p>
+                    <p class="note-sec-hint">图文对照精读：按「痛点直觉 → 图解速览 → 底层机制 → 高频避坑 → 工程落地」循序讲透，点击任意图解可全屏放大。</p>
                     ${
                       deepSections.length > 0
                         ? `<div class="keypoints-stack deboxed-stream">
                             ${deepSections
-                              .map(
-                                (sec, i) => `
-                              <div class="kp-step-card deboxed-step" data-step-sync="${Math.min(3, i)}">
+                              .map((sec, i) => {
+                                const meta = detectStepMeta(sec, i);
+                                const primaryBreak =
+                                  i === 0 && hasRealImgs
+                                    ? `${renderInlineFigure(realImgs[0], "inline-diagrams-only")}
+                                       <div class="split-visual-anchor">
+                                         <img class="sva-thumb" src="${escapeHtml(realImgs[0].src)}" alt="${escapeHtml(realImgs[0].caption)}" loading="lazy" data-zoom-src="${escapeHtml(realImgs[0].src)}" data-zoom-cap="${escapeHtml(realImgs[0].caption)}" />
+                                         <div class="sva-body">
+                                           <span class="sva-kicker mono">图解对照 · 点击放大看细节</span>
+                                           <p class="sva-cap">${escapeHtml(realImgs[0].caption)}</p>
+                                         </div>
+                                         <div class="sva-actions">
+                                           <button type="button" class="stage-cue-btn mono" data-zoom-src="${escapeHtml(realImgs[0].src)}" data-zoom-cap="${escapeHtml(realImgs[0].caption)}">放大 ↗</button>
+                                           ${hasStepper ? `<button type="button" class="stage-cue-btn mono" data-pin-stage="stepper">步进</button>` : ""}
+                                         </div>
+                                       </div>`
+                                    : "";
+                                const secondaryBreak =
+                                  i === 1 && realImgs.length > 1
+                                    ? renderInlineFigure(realImgs[1], "editorial-secondary-fig")
+                                    : "";
+                                return `
+                              <div class="kp-step-card deboxed-step" data-step-tone="${meta.tone}" data-step-sync="${Math.min(3, i)}">
                                 <div class="kp-step-num">${String(i + 1).padStart(2, "0")}</div>
                                 <div class="kp-step-body">
-                                  <h3>${escapeHtml(cleanZhTitle(sec.title))}</h3>
+                                  <div class="kp-step-head">
+                                    <h3>${escapeHtml(cleanZhTitle(sec.title))}</h3>
+                                    <span class="kp-step-tag mono">${meta.label}</span>
+                                  </div>
                                   ${renderParagraphs(sec.body)}
                                   ${
                                     Array.isArray(sec.bullets) && sec.bullets.length > 0
@@ -501,11 +535,14 @@ export function renderStudyNote(container, node, allNodes, actions) {
                                       : ""
                                   }
                                 </div>
-                              </div>`
-                              )
+                              </div>
+                              ${primaryBreak}${secondaryBreak}`;
+                              })
                               .join("")}
                           </div>`
-                        : ""
+                        : hasRealImgs
+                          ? renderInlineFigure(realImgs[0], "inline-diagrams-only")
+                          : ""
                     }
 
                     ${

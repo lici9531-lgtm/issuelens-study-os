@@ -1459,8 +1459,12 @@ class StudyHandbookHandler(BaseHTTPRequestHandler):
             self._send_json({"error": "Not found"}, 404)
             return
 
-        # Gate private pasted/extracted user assets behind auth when multi-device auth is enabled
-        if (route.startswith("/assets/imported/") or route.startswith("/assets/pdf_figs/")) and not check_request_auth(self.headers):
+        # Gate private pasted/extracted/studio assets behind auth when multi-device auth is enabled
+        if (
+            route.startswith("/assets/imported/")
+            or route.startswith("/assets/pdf_figs/")
+            or route.startswith("/assets/studio_figs/")
+        ) and not check_request_auth(self.headers):
             self.send_error(401, "Unauthorized")
             return
 
@@ -1500,7 +1504,11 @@ class StudyHandbookHandler(BaseHTTPRequestHandler):
 
         st = file_path.stat()
         etag = f'"{st.st_mtime_ns:x}-{st.st_size:x}"'
-        is_private_asset = route.startswith("/assets/imported/") or route.startswith("/assets/pdf_figs/")
+        is_private_asset = (
+            route.startswith("/assets/imported/")
+            or route.startswith("/assets/pdf_figs/")
+            or route.startswith("/assets/studio_figs/")
+        )
         is_static_image = file_path.suffix.lower() in (".jpg", ".jpeg", ".png", ".webp", ".gif", ".svg", ".ico")
         if is_private_asset:
             cc = "private, max-age=86400" if is_auth_enabled() else "private, max-age=3600"

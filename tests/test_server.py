@@ -229,6 +229,8 @@ class ServerIntegrationTest(unittest.TestCase):
 
         st_fig, _, _ = self._req("/assets/pdf_figs/btree-backtable.webp")
         self.assertEqual(st_fig, 401)
+        st_studio, _, _ = self._req("/assets/studio_figs/redis-arch-cache.webp")
+        self.assertEqual(st_studio, 401)
 
     def test_bearer_separation_and_no_sourcedir_leak(self) -> None:
         # Password must NOT be accepted as Bearer when ISSUELENS_TOKEN is configured
@@ -242,6 +244,14 @@ class ServerIntegrationTest(unittest.TestCase):
         self.assertEqual(data.get("sourceMode"), "cloud")
         self.assertGreaterEqual(len(data["nodes"]), 158)
         self.assertGreaterEqual(len(data["notes"]), 24)
+
+        st_studio_ok, hdrs_studio, body_studio = self._req(
+            "/assets/studio_figs/redis-arch-cache.webp",
+            headers={"Authorization": "Bearer tok_0123456789abcdef0123456789ab"},
+        )
+        self.assertEqual(st_studio_ok, 200)
+        self.assertEqual({k.lower(): v for k, v in hdrs_studio.items()}.get("content-type"), "image/webp")
+        self.assertGreater(len(body_studio), 10000)
 
     def test_csrf_rejection_and_logout_revocation(self) -> None:
         # Non-JSON Content-Type rejected with 415
@@ -421,6 +431,24 @@ class CatalogTeachTestAlignmentTest(unittest.TestCase):
         self.assertNotIn("tracemalloc", q_text("5.3.2"))
         self.assertNotIn("Next Greater", q_text("5.4.2"))
         self.assertNotIn("2MSL", q_text("8.3.4"))
+
+    def test_every_catalog_node_has_visual_diagram(self) -> None:
+        bootstrap = server.build_bootstrap_payload()
+        nodes = [n for n in bootstrap["nodes"] if not n.get("isCustom")]
+        self.assertGreaterEqual(len(nodes), 158)
+        missing_imgs = []
+        missing_files = []
+        for n in nodes:
+            imgs = (n.get("rich") or {}).get("realImages") or []
+            if not imgs:
+                missing_imgs.append(n["code"])
+            for img in imgs:
+                if img.get("type") == "static":
+                    fp = server.WEB_DIR / str(img.get("path", "")).lstrip("./")
+                    if not fp.is_file():
+                        missing_files.append((n["code"], str(fp)))
+        self.assertEqual(missing_imgs, [], f"Nodes missing realImages: {missing_imgs}")
+        self.assertEqual(missing_files, [], f"Missing static diagram files: {missing_files}")
 
 
 if __name__ == "__main__":

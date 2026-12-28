@@ -5898,11 +5898,203 @@ body.is-auth-locked .mobile-nav-backdrop {
   gap: 8px;
 }
 
-/* 3. Deduplicate HD Diagrams in Desktop Split Mode (Left Visual Stage already renders them!) */
+/* 3. Deduplicate HD Diagrams vs Compact Visual Anchor between Desktop Split Mode & Focus/Mobile */
+.split-visual-anchor {
+  display: none;
+}
 @media (min-width: 1101px) {
   .note-page-wrap:not(.focus-mode) .inline-diagrams-only {
     display: none;
   }
+  .note-page-wrap:not(.focus-mode) .split-visual-anchor {
+    display: flex;
+    align-items: center;
+    gap: 14px;
+    margin: 14px 0 6px;
+    padding: 11px 14px;
+    border-radius: 13px;
+    background: var(--surface);
+    border: 1px solid var(--border);
+    box-shadow: var(--shadow-xs);
+    transition: border-color 0.2s ease, box-shadow 0.2s ease;
+  }
+  .note-page-wrap:not(.focus-mode) .split-visual-anchor:hover {
+    border-color: var(--sage-border);
+    box-shadow: var(--shadow-card);
+  }
+}
+
+.sva-thumb {
+  width: 112px;
+  height: 63px;
+  object-fit: cover;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+  background: #fafbfc;
+  flex-shrink: 0;
+  cursor: zoom-in;
+  transition: transform 0.2s var(--spring);
+}
+.sva-thumb:hover { transform: scale(1.03); }
+.sva-body {
+  min-width: 0;
+  flex: 1;
+}
+.sva-kicker {
+  display: block;
+  font-size: 10.5px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  color: var(--sage);
+  margin-bottom: 3px;
+}
+.sva-cap {
+  margin: 0;
+  font-size: 12.6px;
+  line-height: 1.5;
+  color: var(--ink-secondary);
+}
+.sva-actions {
+  display: flex;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+/* Interleaved Full-Width Editorial Figure (Focus Mode, Mobile, & Secondary Figures) */
+.editorial-inline-figure {
+  margin: 18px 0 10px;
+  padding: 12px;
+  border-radius: 15px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  box-shadow: var(--shadow-card);
+}
+.editorial-fig-frame {
+  position: relative;
+  border-radius: 10px;
+  overflow: hidden;
+  background: #fafbfc;
+  border: 1px solid color-mix(in srgb, var(--border) 80%, transparent);
+}
+.editorial-fig-frame .real-diagram-img {
+  display: block;
+  width: 100%;
+  height: auto;
+  cursor: zoom-in;
+  transition: transform 0.28s var(--spring);
+}
+.editorial-fig-frame:hover .real-diagram-img {
+  transform: scale(1.012);
+}
+.editorial-fig-zoom {
+  position: absolute;
+  right: 10px;
+  bottom: 10px;
+  padding: 5px 10px;
+  font-size: 11px;
+  font-weight: 700;
+  border-radius: 999px;
+  border: 1px solid rgba(15, 23, 42, 0.14);
+  background: rgba(255, 255, 255, 0.92);
+  color: #0f172a;
+  backdrop-filter: blur(8px);
+  box-shadow: 0 2px 8px rgba(15, 23, 42, 0.1);
+  transition: transform 0.16s ease, background 0.16s ease;
+}
+.editorial-fig-zoom:hover {
+  transform: translateY(-1px);
+  background: #ffffff;
+}
+.editorial-inline-figure figcaption {
+  margin-top: 10px;
+  padding: 0 4px;
+  text-align: center;
+  font-size: 12.6px;
+  line-height: 1.55;
+  color: var(--ink-muted);
+}
+
+/* Semantic Step Visual Rhythm (Breaks up monochrome prose wall!) */
+.kp-step-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  margin-bottom: 8px;
+}
+.kp-step-card.deboxed-step .kp-step-head h3 {
+  margin: 0;
+}
+.kp-step-tag {
+  font-size: 10.5px;
+  font-weight: 700;
+  padding: 2px 8px;
+  border-radius: 999px;
+  letter-spacing: 0.03em;
+  background: var(--surface-subtle);
+  color: var(--ink-muted);
+  border: 1px solid var(--border);
+}
+
+.kp-step-card.deboxed-step[data-step-tone="intuition"] .kp-step-num {
+  background: var(--cobalt-soft);
+  color: var(--cobalt);
+  border-color: var(--cobalt-border);
+}
+.kp-step-card.deboxed-step[data-step-tone="intuition"] .kp-step-tag {
+  background: var(--cobalt-soft);
+  color: var(--cobalt);
+  border-color: var(--cobalt-border);
+}
+
+.kp-step-card.deboxed-step[data-step-tone="mechanism"] .kp-step-num {
+  background: var(--sage-soft);
+  color: var(--sage);
+  border-color: var(--sage-border);
+}
+.kp-step-card.deboxed-step[data-step-tone="mechanism"] .kp-step-tag {
+  background: var(--sage-soft);
+  color: var(--sage);
+  border-color: var(--sage-border);
+}
+
+.kp-step-card.deboxed-step[data-step-tone="pitfall"] {
+  margin: 10px 0;
+  padding: 16px 16px 16px 14px;
+  border-radius: 12px;
+  background: var(--rose-soft);
+  border: 1px solid var(--rose-border);
+  border-left: 3.5px solid var(--rose);
+}
+.kp-step-card.deboxed-step[data-step-tone="pitfall"] .kp-step-num {
+  background: var(--rose);
+  color: #ffffff;
+  border-color: var(--rose);
+}
+.kp-step-card.deboxed-step[data-step-tone="pitfall"] .kp-step-tag {
+  background: rgba(190, 47, 71, 0.12);
+  color: var(--rose);
+  border-color: var(--rose-border);
+}
+
+.kp-step-card.deboxed-step[data-step-tone="practice"] .kp-step-num {
+  background: var(--violet-soft);
+  color: var(--violet);
+  border-color: var(--violet-border);
+}
+.kp-step-card.deboxed-step[data-step-tone="practice"] .kp-step-tag {
+  background: var(--violet-soft);
+  color: var(--violet);
+  border-color: var(--violet-border);
+}
+
+.kp-step-card.deboxed-step p strong {
+  color: var(--ink);
+  font-weight: 700;
+  background: linear-gradient(transparent 68%, color-mix(in srgb, var(--sage) 16%, transparent) 68%);
+  padding: 0 2px;
+  border-radius: 2px;
 }
 
 /* 4. Labs 5-Tab Responsive Grid + Embedded Full-Stack Flow Wrapper */
