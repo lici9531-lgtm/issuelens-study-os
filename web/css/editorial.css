@@ -5722,19 +5722,25 @@ body.is-auth-locked .mobile-nav-backdrop {
 /* 3. Global Interactive "黑话翻译官" Glossary Term + Floating Popover */
 .gloss-term {
   display: inline;
-  padding: 0 1px;
+  padding: 0 1.5px;
   margin: 0;
   border: none;
-  border-bottom: 1.5px dotted var(--cobalt-border);
+  border-bottom: 1.5px dashed var(--cobalt);
   background: transparent;
   color: inherit;
   font: inherit;
   cursor: help;
+  text-decoration: none;
   transition: color 0.14s ease, border-color 0.14s ease, background 0.14s ease;
+}
+.gloss-term.gloss-code {
+  border-bottom: 1.5px dashed var(--cobalt);
+  cursor: help;
 }
 .gloss-term:hover,
 .gloss-term:focus-visible {
   color: var(--cobalt);
+  border-bottom-style: solid;
   border-bottom-color: var(--cobalt);
   background: var(--cobalt-soft);
   border-radius: 3px;
@@ -5743,7 +5749,7 @@ body.is-auth-locked .mobile-nav-backdrop {
 
 .glossary-popover {
   position: fixed;
-  z-index: 140;
+  z-index: 260;
   padding: 13px 15px;
   border-radius: 13px;
   background: var(--surface);

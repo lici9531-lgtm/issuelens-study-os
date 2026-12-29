@@ -548,6 +548,31 @@ class CatalogTeachTestAlignmentTest(unittest.TestCase):
                 fp = server.WEB_DIR / str(diag["path"]).lstrip("./")
                 self.assertTrue(fp.is_file(), f"Missing static diagram for {pid}: {fp}")
 
+    def test_glossary_covers_critical_jargon_and_scopes(self) -> None:
+        import re
+
+        src = (server.WEB_DIR / "js" / "glossary.js").read_text(encoding="utf-8")
+        keys = {
+            k.lower()
+            for block in re.findall(r"keys:\s*\[([^\]]+)\]", src)
+            for k in re.findall(r'"([^"]+)"', block)
+        }
+        self.assertGreaterEqual(len(keys), 150, f"Expected >=150 glossary keys, got {len(keys)}")
+        must_have = [
+            "wal", "mvcc", "2pc", "xid", "lsn", "buffer pool", "fsync", "checkpoint",
+            "redo log", "undo log", "binlog", "acid", "innodb", "rr", "rc",
+            "next-key lock", "gap lock", "gin", "jsonb", "fts", "pg_trgm", "bm25",
+            "rrf", "hnsw", "pgvector", "mrr", "fpr", "ragas", "temporal split",
+            "ttl", "lru", "lfu", "cow", "rdb", "aof", "zset", "gil", "asyncio",
+            "sse", "websocket", "tls", "ca", "time_wait", "close_wait", "http/2",
+            "dp", "dfs", "bfs", "bst", "lca", "trie", "dag", "cas", "oom", "qps",
+        ]
+        missing = [t for t in must_have if t not in keys]
+        self.assertEqual(missing, [], f"Glossary missing critical terms: {missing}")
+        for scope in (".feynman-kid-body", ".takeaways-list li", ".kp-step-card", ".compare-table td", ".boss-tier-card", ".ht-intuition"):
+            self.assertIn(scope, src)
+        self.assertIn("mouseover", src)
+
 
 if __name__ == "__main__":
     unittest.main()

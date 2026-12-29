@@ -7,6 +7,7 @@
 
 import { escapeHtml, isSafeUrl } from "./utils.js";
 import { copyTextWithFallback } from "./quick_capture.js";
+import { annotateGlossaryInContainer, initGlossaryPopover } from "./glossary.js";
 
 let activeAutoTimer = null;
 
@@ -661,6 +662,7 @@ export function renderHot100Studio(container, { guide, problem, status, prevProb
     if (varsEl) varsEl.innerHTML = renderVarsStrip(st?.vars);
     if (narrEl) {
       narrEl.innerHTML = `<span class="ht-step-dot mono">第 ${stepIdx + 1} 步</span><p>${escapeHtml(st?.desc || "")}</p>`;
+      annotateGlossaryInContainer(narrEl.parentElement || container);
     }
     highlightCodeLine(st?.line);
   };
@@ -681,6 +683,8 @@ export function renderHot100Studio(container, { guide, problem, status, prevProb
     }
   };
 
+  initGlossaryPopover();
+  annotateGlossaryInContainer(container);
   renderStep();
 
   container.querySelector("#ht-btn-back")?.addEventListener("click", () => {

@@ -340,7 +340,7 @@ export function renderStudyNote(container, node, allNodes, actions) {
             ? `<div class="feynman-kid-stage" id="feynman-kid-stage" ${learnerMode === "pro" ? "hidden" : ""}>
                  <div class="feynman-kid-head">
                    <span class="feynman-kicker mono">第 1 阶 · 12 岁 0 黑话秒懂</span>
-                   <span class="feynman-gloss-tip mono">带虚线的词点一下就能看白话翻译</span>
+                   <span class="feynman-gloss-tip mono">带虚线的术语鼠标指上去就能看白话注释</span>
                  </div>
                  <div class="feynman-kid-body">${renderParagraphs(rich.kidAnalogy)}</div>
                  ${
