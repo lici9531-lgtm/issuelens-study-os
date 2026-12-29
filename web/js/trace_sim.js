@@ -552,32 +552,76 @@ export function renderHeatmapAndSrsHtml(studyActivity, srsReviews, nodes, hot100
     cells.push({ iso, cnt, lvl });
   }
 
-  // Build actionable 48h SRS Due Queue (real due SRS reviews + current [~] partial nodes + Hot 100 reviewed)
+  // Build actionable SRS Due Queue + Upcoming Cooldown Preview (48h -> 7d -> 15d -> 30d; lapse -> 24h)
   const nowSec = Math.floor(Date.now() / 1000);
   const nodeMap = new Map(nodes.map((n) => [n.id, n]));
+  const hStatus = hot100?.statusMap || {};
   const dueItems = [];
+  const upcomingItems = [];
   const seen = new Set();
 
+  const fmtStageTag = (rec, fallback) => {
+    const hrs = Number(rec?.intervalHours || 0);
+    if (hrs > 0 && hrs <= 24) return "24h 抢救复测";
+    if (hrs === 48) return "48h 首次复测";
+    if (hrs >= 168 && hrs < 360) return "7 天巩固复测";
+    if (hrs >= 360 && hrs < 720) return "15 天中期复测";
+    if (hrs >= 720) return "30 天长期保鲜";
+    return fallback;
+  };
+  const fmtCountdown = (secLeft) => {
+    const hrs = Math.max(1, Math.ceil(secLeft / 3600));
+    if (hrs < 24) return `${hrs}h 后`;
+    const d = Math.floor(hrs / 24);
+    const r = hrs % 24;
+    return r >= 4 ? `${d}天${r}h 后` : `${d} 天后`;
+  };
+
   for (const [id, rec] of Object.entries(srsReviews || {})) {
-    if (!rec || Number(rec.nextDueAt || 0) > nowSec) continue;
+    if (!rec) continue;
+    const dueAt = Number(rec.nextDueAt || 0);
     const n = nodeMap.get(id);
-    if (n && n.status !== "todo") {
+    const isStudiedNode = Boolean(n && n.status !== "todo");
+    const isReviewedHot = rec.kind === "hot100" && hStatus[id] === "reviewed";
+    if (!isStudiedNode && !isReviewedHot) continue;
+
+    const item = isStudiedNode
+      ? {
+          id,
+          kind: "node",
+          code: `${n.week} · ${n.code}`,
+          title: n.title,
+          tag: fmtStageTag(rec, "到期复测"),
+          nodeId: n.id,
+          dueAt,
+        }
+      : {
+          id,
+          kind: "hot100",
+          code: "Hot 100",
+          title: id,
+          tag: fmtStageTag(rec, "48h 盲敲到期"),
+          nodeId: null,
+          dueAt,
+        };
+
+    if (dueAt <= nowSec) {
       seen.add(id);
-      dueItems.push({ id, kind: "node", code: `${n.week} · ${n.code}`, title: n.title, tag: "到期复测", nodeId: n.id });
-    } else if (rec.kind === "hot100" && hot100?.statusMap?.[id] === "reviewed") {
-      seen.add(id);
-      dueItems.push({ id, kind: "hot100", code: "Hot 100", title: id, tag: "48h 盲敲到期", nodeId: null });
+      dueItems.push(item);
+    } else {
+      upcomingItems.push(item);
     }
   }
+  dueItems.sort((a, b) => a.dueAt - b.dueAt);
+  upcomingItems.sort((a, b) => a.dueAt - b.dueAt);
 
-  // Include current Hot 100 "reviewed" (need 48h blind AC) and [~] partial nodes if queue < 4
-  const hStatus = hot100?.statusMap || {};
+  // Include legacy reviewed Hot 100 / partial nodes that have no SRS timer yet
   for (const [probId, st] of Object.entries(hStatus)) {
     if (st === "reviewed" && !seen.has(probId) && dueItems.length < 4) {
       const rec = srsReviews?.[probId];
       if (!rec || Number(rec.nextDueAt || 0) <= nowSec) {
         seen.add(probId);
-        dueItems.push({ id: probId, kind: "hot100", code: "48h 盲敲", title: probId, tag: "待盲敲升 [x]", nodeId: null });
+        dueItems.push({ id: probId, kind: "hot100", code: "48h 盲敲", title: probId, tag: "待盲敲升 [x]", nodeId: null, dueAt: 0 });
       }
     }
   }
@@ -586,7 +630,7 @@ export function renderHeatmapAndSrsHtml(studyActivity, srsReviews, nodes, hot100
       const rec = srsReviews?.[n.id];
       if (!rec || Number(rec.nextDueAt || 0) <= nowSec) {
         seen.add(n.id);
-        dueItems.push({ id: n.id, kind: "node", code: `${n.week} · ${n.code}`, title: n.title, tag: "初过 [~] 复测", nodeId: n.id });
+        dueItems.push({ id: n.id, kind: "node", code: `${n.week} · ${n.code}`, title: n.title, tag: "初过 [~] 复测", nodeId: n.id, dueAt: 0 });
       }
     }
   }
@@ -612,12 +656,12 @@ export function renderHeatmapAndSrsHtml(studyActivity, srsReviews, nodes, hot100
 
     <div class="srs-queue-box">
       <div class="srs-queue-head">
-        <span class="mono" style="font-size:11px;font-weight:700;color:var(--amber);">48H 间隔重复 · 今日建议盲测 (${dueItems.length})</span>
-        <span class="mono" style="font-size:10.5px;color:var(--ink-muted);">过关自动拉长至 7 天</span>
+        <span class="mono" style="font-size:11px;font-weight:700;color:var(--amber);">间隔重复 · 今日到期盲测 (${dueItems.length})</span>
+        <span class="mono" style="font-size:10.5px;color:var(--ink-muted);">48h → 7d → 15d → 30d（忘回 24h）</span>
       </div>
       ${
         dueItems.length === 0
-          ? `<div class="srs-empty">今日暂无到期盲测项，继续推进新章节或去模拟面试官抽考吧 ✓</div>`
+          ? `<div class="srs-empty">今日暂无到期盲测项，安心按主线推进新课即可 ✓</div>`
           : `<div class="srs-list">
                ${dueItems
                  .slice(0, 4)
@@ -634,12 +678,32 @@ export function renderHeatmapAndSrsHtml(studyActivity, srsReviews, nodes, hot100
                          ? `<button type="button" class="pill-action" data-open-note="${escapeHtml(it.nodeId)}">精读</button>`
                          : `<button type="button" class="pill-action" data-go-hot100="1">去盲敲</button>`
                      }
-                     <button type="button" class="pill-action ok" data-srs-pass="${escapeHtml(it.id)}">✓ 过关</button>
+                     <button type="button" class="pill-action srs-again-btn" data-srs-again="${escapeHtml(it.id)}" title="没想起来，24 小时后次日再测一次">忘了</button>
+                     <button type="button" class="pill-action ok" data-srs-pass="${escapeHtml(it.id)}" title="盲测通过，自动升级并拉长复习间隔">✓ 过关</button>
                    </div>
                  </div>`
                  )
                  .join("")}
              </div>`
+      }
+      ${
+        upcomingItems.length > 0
+          ? `<div class="srs-upcoming-box">
+               <div class="srs-upcoming-head mono">冷却沉淀中 · 即将到期 (${upcomingItems.length})</div>
+               <div class="srs-upcoming-list">
+                 ${upcomingItems
+                   .slice(0, 3)
+                   .map(
+                     (it) => `
+                   <div class="srs-upcoming-row">
+                     <span class="srs-upcoming-name">${escapeHtml(it.code)} ${escapeHtml(it.title.slice(0, 18))}${it.title.length > 18 ? "…" : ""}</span>
+                     <span class="mono srs-upcoming-eta">${escapeHtml(fmtCountdown(it.dueAt - nowSec))} · ${escapeHtml(it.tag)}</span>
+                   </div>`
+                   )
+                   .join("")}
+               </div>
+             </div>`
+          : ""
       }
     </div>
   `;

@@ -348,6 +348,50 @@ class ServerIntegrationTest(unittest.TestCase):
             self.assertEqual(st, 503)
             self.assertIn("simulated outage", raw.decode("utf-8"))
 
+    def test_srs_spacing_curve_and_partial_auto_promotion(self) -> None:
+        auth_h = {"Authorization": "Bearer tok_0123456789abcdef0123456789ab"}
+        target_id = "kp-1.1.2"
+
+        # 1. Mark partial -> schedules 48h cooldown (streak=0)
+        st, _, raw = self._req("/api/node/state", method="POST", data={"id": target_id, "status": "partial"}, headers=auth_h)
+        self.assertEqual(st, 200)
+        js = json.loads(raw.decode("utf-8"))
+        self.assertEqual(js["srsReviews"][target_id]["intervalHours"], 48)
+        self.assertEqual(js["srsReviews"][target_id]["streak"], 0)
+
+        # 2. First SRS pass -> auto-promotes partial -> mastered and schedules 168h (7d)
+        st1, _, raw1 = self._req("/api/srs/complete", method="POST", data={"id": target_id, "outcome": "pass"}, headers=auth_h)
+        self.assertEqual(st1, 200)
+        js1 = json.loads(raw1.decode("utf-8"))
+        self.assertEqual(js1["nextIntervalHours"], 168)
+        self.assertEqual(js1["promotedNodeId"], target_id)
+        self.assertEqual(js1["srsReviews"][target_id]["intervalHours"], 168)
+        self.assertEqual(js1["srsReviews"][target_id]["streak"], 1)
+
+        # Verify persisted status is now mastered in bootstrap
+        st_b, _, raw_b = self._req("/api/bootstrap", headers=auth_h)
+        self.assertEqual(st_b, 200)
+        boot = json.loads(raw_b.decode("utf-8"))
+        node_after = next(n for n in boot["nodes"] if n["id"] == target_id)
+        self.assertEqual(node_after["status"], "mastered")
+
+        # 3. Second SRS pass -> 360h (15d); third pass -> 720h (30d)
+        st2, _, raw2 = self._req("/api/srs/complete", method="POST", data={"id": target_id, "outcome": "pass"}, headers=auth_h)
+        self.assertEqual(st2, 200)
+        self.assertEqual(json.loads(raw2.decode("utf-8"))["nextIntervalHours"], 360)
+
+        st3, _, raw3 = self._req("/api/srs/complete", method="POST", data={"id": target_id, "outcome": "pass"}, headers=auth_h)
+        self.assertEqual(st3, 200)
+        self.assertEqual(json.loads(raw3.decode("utf-8"))["nextIntervalHours"], 720)
+
+        # 4. Forgotten ("again") -> resets to 24h rapid rescue
+        st4, _, raw4 = self._req("/api/srs/complete", method="POST", data={"id": target_id, "outcome": "again"}, headers=auth_h)
+        self.assertEqual(st4, 200)
+        js4 = json.loads(raw4.decode("utf-8"))
+        self.assertEqual(js4["nextIntervalHours"], 24)
+        self.assertEqual(js4["srsReviews"][target_id]["intervalHours"], 24)
+        self.assertEqual(js4["srsReviews"][target_id]["streak"], 0)
+
 
 class CatalogTeachTestAlignmentTest(unittest.TestCase):
     """Enforce 100% bespoke textbook depth, zero shared templates, and strict teach-test alignment across all 158 nodes."""

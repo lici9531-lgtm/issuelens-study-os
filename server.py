@@ -2029,18 +2029,41 @@ class StudyHandbookHandler(BaseHTTPRequestHandler):
             existing = state.setdefault("srsReviews", {}).get(item_id, {})
             kind = "hot100" if item_id in hot100_ids else "node"
             prev_streak = int(existing.get("streak", 0)) if isinstance(existing.get("streak"), int) else 0
+            promoted_node_id: str | None = None
             if outcome == "pass":
                 next_streak = prev_streak + 1
-                next_hours = 168 if next_streak == 1 else 504 if next_streak == 2 else 720
+                # Evidence-based 3-month interview prep spacing: 48h -> 7d (168h) -> 15d (360h) -> 30d (720h)
+                next_hours = 168 if next_streak == 1 else 360 if next_streak == 2 else 720
                 _schedule_srs(state, item_id, next_hours, kind=kind, streak=next_streak)
                 if kind == "hot100":
                     state.setdefault("hot100", {})[item_id] = "blind_ac"
+                else:
+                    # Auto-promote partial -> mastered once the 48h blind recall passes!
+                    updated_custom = False
+                    for cn in state.get("customNodes", []):
+                        if cn.get("id") == item_id:
+                            if cn.get("status") != "mastered":
+                                cn["status"] = "mastered"
+                                promoted_node_id = item_id
+                            updated_custom = True
+                            break
+                    if not updated_custom:
+                        ov = state.setdefault("nodeOverrides", {}).setdefault(item_id, {})
+                        base_node = next((n for n in catalog.get("nodes", []) if n.get("id") == item_id), None)
+                        cur_status = ov.get("status") or (base_node.get("status") if base_node else "todo")
+                        if cur_status != "mastered":
+                            ov["status"] = "mastered"
+                            promoted_node_id = item_id
             else:
-                _schedule_srs(state, item_id, 48, kind=kind, streak=0)
+                # Forgotten on recall -> 24h rapid rescue review
+                next_hours = 24
+                _schedule_srs(state, item_id, next_hours, kind=kind, streak=0)
             _bump_activity(state, 2)
             save_user_state(state)
             self._send_json({
                 "ok": True,
+                "nextIntervalHours": next_hours,
+                "promotedNodeId": promoted_node_id,
                 "srsReviews": state["srsReviews"],
                 "hot100StatusMap": state.get("hot100", {}),
                 "studyActivity": collect_real_activity_heatmap(state.get("studyActivity", {})),

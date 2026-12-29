@@ -444,12 +444,19 @@ function renderHome(root) {
   };
   bindDailyFocusEvents(root);
 
-  // Wire 48h SRS Queue & Hot 100 quick actions
+  // Wire SRS Queue (Pass / Forgot) & Hot 100 quick actions
   root.querySelectorAll("[data-srs-pass]").forEach((btn) => {
     btn.addEventListener("click", async () => {
       if (btn.disabled) return;
       btn.disabled = true;
       await actions.completeSrs(btn.dataset.srsPass, "pass");
+    });
+  });
+  root.querySelectorAll("[data-srs-again]").forEach((btn) => {
+    btn.addEventListener("click", async () => {
+      if (btn.disabled) return;
+      btn.disabled = true;
+      await actions.completeSrs(btn.dataset.srsAgain, "again");
     });
   });
   root.querySelectorAll("[data-go-hot100]").forEach((btn) => {
@@ -1394,7 +1401,23 @@ const actions = {
         if (out.srsReviews) appData.srsReviews = out.srsReviews;
         if (out.hot100StatusMap && appData.hot100) appData.hot100.statusMap = out.hot100StatusMap;
         if (out.studyActivity) appData.studyActivity = out.studyActivity;
-        toast(outcome === "pass" ? "✓ 复测过关，已同步更新状态并拉长间隔" : "已重置为 48 小时后再次提醒");
+        let promotedNode = null;
+        if (out.promotedNodeId) {
+          promotedNode = appData.nodes.find((n) => n.id === out.promotedNodeId) || null;
+          if (promotedNode) promotedNode.status = "mastered";
+        }
+        const hrs = Number(out.nextIntervalHours || (outcome === "pass" ? 168 : 24));
+        const days = Math.max(1, Math.round(hrs / 24));
+        if (outcome === "pass") {
+          toast(
+            promotedNode
+              ? `✦ 盲测过关！「${promotedNode.code}」已自动升真过关，${days} 天后再巩固`
+              : `✓ 复测过关，已拉长至 ${days} 天后再次复习`
+          );
+        } else {
+          toast("已记入次日抢救：24 小时后再次提醒盲测");
+        }
+        renderTopNav();
         renderCurrentView({ preserveScroll: true, skipHash: true });
         return true;
       }
@@ -1436,8 +1459,9 @@ const actions = {
     Object.assign(node, patch);
     if (out?.srsReviews) appData.srsReviews = out.srsReviews;
     if (out?.studyActivity) appData.studyActivity = out.studyActivity;
-    if (patch.status === "mastered") toast(`✦ 已将「${node.code}」标记为真过关 [x]`);
-    else if (patch.status) toast(`已更新「${node.code}」掌握度`);
+    if (patch.status === "mastered") toast(`✦ 已标「${node.code}」真过关 [x] · 7 天后巩固复习`);
+    else if (patch.status === "partial") toast(`✓ 已标「${node.code}」初过：主线已推进下一节 · 48h 后提醒复测`);
+    else if (patch.status) toast(`已将「${node.code}」重置为待学`);
     else toast(`已保存「${node.code}」个人笔记`);
 
     if (state.view === "note" && state.activeNoteId === nodeId) {

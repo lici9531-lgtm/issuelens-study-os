@@ -41,45 +41,55 @@ function weekRank(w) {
   return m ? Number(m[1]) : 99;
 }
 
+function formatCooldownLabel(secRemaining) {
+  const s = Math.max(0, Number(secRemaining || 0));
+  const hrs = Math.ceil(s / 3600);
+  if (hrs < 24) return `${Math.max(1, hrs)} 小时后`;
+  const days = Math.floor(hrs / 24);
+  const remH = hrs % 24;
+  return remH >= 4 ? `${days} 天 ${remH} 小时后` : `${days} 天后`;
+}
+
 /**
- * Pick the truly next sequential mainline node (NEVER jumps ahead to W05/W08 market gaps
- * while earlier weeks W01/W02/W03 still have unfinished foundations!).
- * Priority:
- * 1) Earliest unfinished week (W01 -> W02 -> W03 -> ...)
- * 2) Inside that week: unmet prerequisites or regular backbone (!isMarketGap) BEFORE 2026 reinforcement gaps,
- *    except when a gap node itself is a prerequisite for the next chapter (e.g. kp-2.3.6 before kp-3.4.1).
- * 3) Within same tier: partial ([~]) before todo, S before A before B.
+ * Pick the truly next sequential mainline lesson:
+ * - Advances IMMEDIATELY to the next `todo` lesson once you mark the current lesson `partial` (初过),
+ *   so newly `partial` lessons enter their 48h SRS cooldown instead of blocking daily forward progress!
+ * - Falls back to `partial` lessons only after all `todo` lessons in the catalog are finished.
+ * - Treats both `partial` and `mastered` as learned prerequisites.
  */
 export function pickSequentialNextNode(nodes) {
-  const unmastered = (nodes || []).filter((n) => n.status !== "mastered");
-  if (!unmastered.length) return (nodes || [])[0] || null;
+  const all = nodes || [];
+  const todoNodes = all.filter((n) => n.status === "todo");
+  const candidates = todoNodes.length > 0 ? todoNodes : all.filter((n) => n.status !== "mastered");
+  if (!candidates.length) return all[0] || null;
 
-  const nodeMap = new Map((nodes || []).map((n) => [n.id, n]));
+  const nodeMap = new Map(all.map((n) => [n.id, n]));
   const freqRank = { S: 0, A: 1, B: 2 };
+  const isLearned = (st) => st === "partial" || st === "mastered";
   const isPrereqMet = (n) =>
     !Array.isArray(n.prerequisites) ||
-    n.prerequisites.every((p) => (nodeMap.get(p.id)?.status || p.status) === "mastered");
+    n.prerequisites.every((p) => isLearned(nodeMap.get(p.id)?.status || p.status));
 
   // Group by earliest week first
-  const minWeek = Math.min(...unmastered.map((n) => weekRank(n.week)));
-  const sameWeek = unmastered.filter((n) => weekRank(n.week) === minWeek);
+  const minWeek = Math.min(...candidates.map((n) => weekRank(n.week)));
+  const sameWeek = candidates.filter((n) => weekRank(n.week) === minWeek);
   const regularInWeek = sameWeek.filter((n) => !n.isMarketGap);
   const pool = regularInWeek.length > 0 ? regularInWeek : sameWeek;
 
   const sorted = [...pool].sort((a, b) => {
     const pmDiff = Number(isPrereqMet(b)) - Number(isPrereqMet(a));
     if (pmDiff !== 0) return pmDiff;
-    const stDiff = (a.status === "partial" ? 0 : 1) - (b.status === "partial" ? 0 : 1);
-    if (stDiff !== 0) return stDiff;
     const fDiff = (freqRank[a.interviewFreq] ?? 2) - (freqRank[b.interviewFreq] ?? 2);
     if (fDiff !== 0) return fDiff;
     return String(a.code || "").localeCompare(String(b.code || ""), "zh-CN", { numeric: true });
   });
 
-  // If the top pick has an unmet prerequisite in an earlier/same week, surface that prerequisite first!
+  // If the top pick has an unstarted (`todo`) prerequisite, surface that prerequisite first!
   const top = sorted[0];
   if (top && Array.isArray(top.prerequisites)) {
-    const unmet = top.prerequisites.map((p) => nodeMap.get(p.id)).find((pn) => pn && pn.status !== "mastered");
+    const unmet = top.prerequisites
+      .map((p) => nodeMap.get(p.id))
+      .find((pn) => pn && !isLearned(pn.status));
     if (unmet) return unmet;
   }
   return top;
@@ -87,8 +97,9 @@ export function pickSequentialNextNode(nodes) {
 
 /**
  * Compute a scientifically ordered, honest Daily Study Plan:
- * - Zero hardcoded jumps, zero ghost SRS for unstarted `todo` nodes, transparent earlier-week backlog!
- * - Supports 2 pace modes: "light" (30 min: 1 debt + 1 mainline + 1 recall) vs "full" (2.5h real schedule).
+ * - Newly marked `partial` (初过) nodes enter 48h SRS cooldown and never nag immediately.
+ * - Step 1 surfaces ONLY genuinely due reviews (`nextDueAt <= now`), respecting 48h -> 7d -> 15d -> 30d spacing.
+ * - Step 2 advances smoothly to the next `todo` mainline lesson.
  */
 export function renderDailyFocusHtml(appData) {
   const { nodes = [], weakNodeIds = [], srsReviews = {}, hot100 = {}, progress = {}, resolvedBlindspots = [] } = appData || {};
@@ -100,18 +111,40 @@ export function renderDailyFocusHtml(appData) {
   const reviewedHotList = Object.entries(hMap)
     .filter(([, st]) => st === "reviewed")
     .map(([id]) => id);
+  const dueHotList = reviewedHotList.filter((id) => {
+    const rec = srsReviews?.[id];
+    return !rec || Number(rec.nextDueAt || 0) <= nowSec;
+  });
   const openBlindspots = (progress?.blindspots || []).filter((b) => !resolvedBlindspots.includes(b.id));
 
-  // Filter SRS strictly to ACTUALLY STUDIED nodes (status !== "todo") — zero ghost reviews!
-  const dueSrsNodes = Object.entries(srsReviews)
+  // Strictly due SRS nodes (`nextDueAt <= now` and already studied)
+  const dueSrsEntries = Object.entries(srsReviews)
     .filter(([id, rec]) => {
       if (!rec || Number(rec.nextDueAt || 0) > nowSec) return false;
       const n = nodeMap.get(id);
       return Boolean(n && n.status !== "todo");
     })
-    .map(([id]) => nodeMap.get(id));
+    .sort((a, b) => Number(a[1].nextDueAt || 0) - Number(b[1].nextDueAt || 0));
+  const dueSrsIds = new Set(dueSrsEntries.map(([id]) => id));
+  const dueSrsNodes = dueSrsEntries.map(([id]) => nodeMap.get(id));
 
-  const partialNodes = nodes.filter((n) => n.status === "partial").sort((a, b) => weekRank(a.week) - weekRank(b.week));
+  // Legacy `partial` nodes without any SRS timestamp still qualify as due; ones with future `nextDueAt` stay in cooldown!
+  const dueLegacyPartialNodes = nodes
+    .filter((n) => {
+      if (n.status !== "partial" || dueSrsIds.has(n.id)) return false;
+      const rec = srsReviews?.[n.id];
+      return !rec || Number(rec.nextDueAt || 0) <= nowSec;
+    })
+    .sort((a, b) => weekRank(a.week) - weekRank(b.week));
+
+  const upcomingCooling = Object.entries(srsReviews)
+    .filter(([id, rec]) => {
+      if (!rec || Number(rec.nextDueAt || 0) <= nowSec) return false;
+      const n = nodeMap.get(id);
+      return Boolean((n && n.status !== "todo") || (rec.kind === "hot100" && hMap[id] === "reviewed"));
+    })
+    .sort((a, b) => Number(a[1].nextDueAt || 0) - Number(b[1].nextDueAt || 0));
+
   const mainlinePick = pickSequentialNextNode(nodes);
   const activeWeekNum = mainlinePick ? weekRank(mainlinePick.week) : 1;
   const activeWeekLabel = mainlinePick?.week || "W01";
@@ -121,59 +154,72 @@ export function renderDailyFocusHtml(appData) {
     .filter((n) => n.status !== "mastered" && weekRank(n.week) <= Math.max(3, activeWeekNum))
     .sort((a, b) => weekRank(a.week) - weekRank(b.week));
 
-  // Step 1: Clear earliest real debt (real due SRS -> Hot 100 blind-code -> [~] partial -> open blindspot)
+  // Step 1: Clear ONLY genuinely due reviews (due SRS -> due Hot 100 -> legacy partial without timer -> calm cooldown status)
+  const totalDueNodes = dueSrsNodes.length + dueLegacyPartialNodes.length;
   let step1;
   if (dueSrsNodes.length > 0) {
     const n = dueSrsNodes[0];
+    const rec = srsReviews[n.id] || {};
+    const stageLbl = Number(rec.intervalHours || 48) <= 24 ? "24h 抢救复测" : `${Math.round(Number(rec.intervalHours || 48) / 24)} 天间隔到期`;
     step1 = {
-      kicker: `STEP 01 · 清前面复测账（到期 ${dueSrsNodes.length} 项）`,
+      kicker: `STEP 01 · 到期复测（共 ${totalDueNodes} 项 · ${stageLbl}）`,
       title: `${n.week} ${n.code} ${n.title}`,
-      sub: "已到 48h 遗忘点：不看正文先用自己的话讲一遍，过关再标绿",
-      cta: "立即复测 →",
+      sub: "已到科学遗忘临界点：合上正文口述核心要点，过关自动升真过关并拉长间隔",
+      cta: "立即盲测复盘 →",
       actionAttr: `data-df-note="${escapeHtml(n.id)}"`,
       tone: "amber",
     };
-  } else if (reviewedHotList.length > 0) {
+  } else if (dueHotList.length > 0) {
     step1 = {
-      kicker: `STEP 01 · 清算法盲敲账（积压 ${reviewedHotList.length} 题）`,
-      title: reviewedHotList[0],
-      sub: `前面看解过的 ${reviewedHotList.length} 道题（${reviewedHotList.slice(0, 2).join(" / ")}）先不看题解手敲一遍`,
+      kicker: `STEP 01 · 算法盲敲到期（共 ${dueHotList.length} 题）`,
+      title: dueHotList[0],
+      sub: `48h 冷却已满的 ${dueHotList.length} 道题（${dueHotList.slice(0, 2).join(" / ")}）不看题解手敲一遍`,
       cta: "去 Hot 100 盲敲 →",
       actionAttr: 'data-df-view="hot100"',
       tone: "amber",
     };
-  } else if (partialNodes.length > 0) {
-    const n = partialNodes[0];
+  } else if (dueLegacyPartialNodes.length > 0) {
+    const n = dueLegacyPartialNodes[0];
     step1 = {
-      kicker: `STEP 01 · 收尾初过 [~]（剩 ${partialNodes.length} 篇）`,
+      kicker: `STEP 01 · 初过待复测（共 ${dueLegacyPartialNodes.length} 篇）`,
       title: `${n.week} ${n.code} ${n.title}`,
-      sub: "先收尾前面卡在「初过」的知识点，彻底消化再开新章",
-      cta: "收尾过关 →",
+      sub: "早期标记「初过」的知识点尚未盲测过关，口述核对后自动拉长至 7 天复习",
+      cta: "复测过关 →",
       actionAttr: `data-df-note="${escapeHtml(n.id)}"`,
       tone: "amber",
     };
   } else {
+    const nextItem = upcomingCooling[0];
+    const nextNode = nextItem ? nodeMap.get(nextItem[0]) : null;
+    const nextWhen = nextItem ? formatCooldownLabel(Number(nextItem[1].nextDueAt || 0) - nowSec) : "";
+    const nextLabel = nextNode ? `${nextNode.week} ${nextNode.code}` : nextItem ? nextItem[0] : "";
     step1 = {
-      kicker: "STEP 01 · 欠账已清零",
-      title: "太棒了！前面无积压盲敲与到期复测",
-      sub: "今天可以直接安心推进主线新课，学完顺手点「初过」排入 48h 复习",
+      kicker: upcomingCooling.length > 0 ? `STEP 01 · 复测冷却中（${upcomingCooling.length} 项排期中）` : "STEP 01 · 到期复测已清零",
+      title: upcomingCooling.length > 0 ? "今日暂无到期复测，安心推进新课 ✓" : "太棒了！前面无到期复测与盲敲欠账",
+      sub:
+        upcomingCooling.length > 0
+          ? `初过内容正按 48h→7d→15d→30d 科学沉淀，下一项「${nextLabel}」将在 ${nextWhen} 提醒`
+          : "今天可以直接推进主线新课，学完点「初过」即自动进入 48h 冷却排期",
       cta: "查看 Hot 100 →",
       actionAttr: 'data-df-view="hot100"',
       tone: "sage",
     };
   }
 
-  // Step 2: Strict chronological & prerequisite-verified next mainline lesson (ZERO jumping!)
-  const unmetPrereq = (mainlinePick?.prerequisites || []).find((p) => (nodeMap.get(p.id)?.status || p.status) !== "mastered");
+  // Step 2: Strict chronological next unstarted (`todo`) mainline lesson!
+  const unmetPrereq = (mainlinePick?.prerequisites || []).find((p) => {
+    const st = nodeMap.get(p.id)?.status || p.status;
+    return st !== "partial" && st !== "mastered";
+  });
   const step2 = mainlinePick
     ? {
-        kicker: `STEP 02 · 按顺序推进 ${mainlinePick.week}（绝不跳级）`,
+        kicker: `STEP 02 · 按顺序推进 ${mainlinePick.week}（初过自动切下一节）`,
         title: `${mainlinePick.week} ${mainlinePick.code} ${mainlinePick.title}`,
         sub: unmetPrereq
           ? `建议先看前置 ${unmetPrereq.code}；进页默认「小白启蒙」先用 12 岁大白话看懂`
           : mainlinePick.status === "todo"
-            ? "未学新课：进页先看「12 岁秒懂大白话 + 3 行小例子」，再开小白私教一步步讲透"
-            : "继续攻克当前最早未封关周次的主线核心，补齐基础绝不跳过",
+            ? "未学新课：学完点「初过」立刻切下一节，系统将在 48h 后自动弹出盲测复习"
+            : "全书新课已刷完，继续把剩余「初过」节点逐篇升级为真过关",
         cta: mainlinePick.status === "todo" ? "用 12 岁白话开读 →" : "继续攻克 →",
         actionAttr: `data-df-note="${escapeHtml(mainlinePick.id)}"`,
         tone: "cobalt",
