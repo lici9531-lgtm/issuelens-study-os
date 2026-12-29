@@ -253,6 +253,20 @@ class ServerIntegrationTest(unittest.TestCase):
         self.assertEqual({k.lower(): v for k, v in hdrs_studio.items()}.get("content-type"), "image/webp")
         self.assertGreater(len(body_studio), 10000)
 
+        import urllib.parse
+        q_pid = urllib.parse.quote("W01-1 两数之和")
+        st_g_unauth, _, _ = self._req(f"/api/hot100/guide?id={q_pid}")
+        self.assertEqual(st_g_unauth, 401)
+        st_g_ok, _, raw_g = self._req(
+            f"/api/hot100/guide?id={q_pid}",
+            headers={"Authorization": "Bearer tok_0123456789abcdef0123456789ab"},
+        )
+        self.assertEqual(st_g_ok, 200)
+        g_js = json.loads(raw_g.decode("utf-8"))
+        self.assertTrue(g_js["ok"])
+        self.assertEqual(g_js["guide"]["lc"], "LC 1")
+        self.assertGreaterEqual(len(g_js["guide"]["similarProblems"]), 2)
+
     def test_csrf_rejection_and_logout_revocation(self) -> None:
         # Non-JSON Content-Type rejected with 415
         st_ct, _, _ = self._req(
@@ -493,6 +507,46 @@ class CatalogTeachTestAlignmentTest(unittest.TestCase):
                         missing_files.append((n["code"], str(fp)))
         self.assertEqual(missing_imgs, [], f"Nodes missing realImages: {missing_imgs}")
         self.assertEqual(missing_files, [], f"Missing static diagram files: {missing_files}")
+
+    def test_all_92_hot100_guides_valid_code_links_and_animations(self) -> None:
+        import ast
+        from hot100_guides import get_hot100_guide
+
+        hot = server.parse_hot100_and_interviews()
+        weeks = hot.get("weeks", [])
+        all_probs = [p for w in weeks for p in w.get("problems", [])]
+        self.assertEqual(len(all_probs), 92)
+
+        for p in all_probs:
+            pid = p["id"]
+            g = get_hot100_guide(pid, weeks)
+            self.assertIsNotNone(g, f"Missing Hot 100 guide for {pid}")
+            code = g.get("code", "")
+            self.assertTrue(code.strip(), f"Empty Python code for {pid}")
+            ast.parse(code)
+            n_lines = len(code.splitlines())
+
+            steps = (g.get("anim") or {}).get("steps") or []
+            self.assertGreaterEqual(len(steps), 4, f"{pid} needs >=4 animation steps")
+            for st in steps:
+                ln = st.get("line")
+                self.assertTrue(1 <= ln <= n_lines, f"{pid} step line {ln} out of 1..{n_lines}")
+
+            links = g.get("leetcodeLinks") or []
+            self.assertGreaterEqual(len(links), 1, f"{pid} missing leetcodeLinks")
+            for lk in links:
+                self.assertTrue(str(lk.get("url", "")).startswith("https://leetcode.cn/"), f"Bad URL in {pid}: {lk}")
+
+            sims = g.get("similarProblems") or []
+            self.assertGreaterEqual(len(sims), 2, f"{pid} missing similarProblems")
+            for sm in sims:
+                self.assertTrue(str(sm.get("url", "")).startswith("https://leetcode.cn/"), f"Bad similar URL in {pid}: {sm}")
+
+            diag = g.get("diagram") or {}
+            self.assertTrue(diag.get("path"), f"{pid} missing diagram")
+            if diag.get("type") == "static":
+                fp = server.WEB_DIR / str(diag["path"]).lstrip("./")
+                self.assertTrue(fp.is_file(), f"Missing static diagram for {pid}: {fp}")
 
 
 if __name__ == "__main__":

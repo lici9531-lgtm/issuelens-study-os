@@ -17,9 +17,11 @@ import {
 } from "./bookshelf_3d.js";
 import {
   copyTextWithFallback,
+  isAlgorithmTopicNode,
   renderDailyFocusHtml,
   initQuickCaptureModal,
 } from "./quick_capture.js";
+import { renderHot100Studio, stopHot100TutorTimer } from "./hot100_tutor.js";
 import { initAcpDrawer } from "./acp_drawer.js";
 import { highlightCode } from "./highlighter.js";
 import {
@@ -62,6 +64,7 @@ function mountHomeReveals(root) {
 }
 
 let appData = null;
+const hot100GuideCache = new Map();
 let runtimeCapabilities = {
   cloudMode: false,
   firestoreEnabled: false,
@@ -97,6 +100,8 @@ let state = {
   activeArchId: "arch-retrieval",
   handbookFilter: "all",
   hot100Filter: "all",
+  activeHot100Id: null,
+  showPausedAlgo: localStorage.getItem("issuelens-show-algo-topics") === "1",
   libQuery: "",
   activeNoteId: null,
   activeDocPath: null,
@@ -421,6 +426,9 @@ function renderHome(root) {
     scope.querySelectorAll("[data-df-note]").forEach((btn) => {
       btn.addEventListener("click", () => actions.openNote(btn.dataset.dfNote));
     });
+    scope.querySelectorAll("[data-df-hot100-prob]").forEach((btn) => {
+      btn.addEventListener("click", () => actions.openHot100Problem(btn.dataset.dfHot100Prob));
+    });
     scope.querySelectorAll("[data-df-view]").forEach((btn) => {
       btn.addEventListener("click", () => actions.switchView(btn.dataset.dfView));
     });
@@ -582,7 +590,9 @@ function renderHandbook(root) {
   const part = parts.find((p) => p.id === chap.partId) || parts[0];
   const partAccent = resolveThemeColor(part.color);
 
-  const allChapNodes = nodes.filter((n) => n.chapterId === chap.id);
+  const rawChapNodes = nodes.filter((n) => n.chapterId === chap.id);
+  const pausedAlgoInChap = rawChapNodes.filter((n) => isAlgorithmTopicNode(n));
+  const allChapNodes = state.showPausedAlgo ? rawChapNodes : rawChapNodes.filter((n) => !isAlgorithmTopicNode(n));
   const totalInChap = allChapNodes.length;
   const masteredInChap = allChapNodes.filter((n) => n.status === "mastered").length;
   const chapPct = Math.round((masteredInChap / Math.max(1, totalInChap)) * 100);
@@ -595,7 +605,7 @@ function renderHandbook(root) {
         <div class="week-ribbon" id="week-ribbon" role="tablist" aria-label="全周期章节切换">
           ${chapters
             .map((c) => {
-              const cNodes = nodes.filter((n) => n.chapterId === c.id);
+              const cNodes = nodes.filter((n) => n.chapterId === c.id && (state.showPausedAlgo || !isAlgorithmTopicNode(n)));
               const cm = cNodes.filter((n) => n.status === "mastered").length;
               const isAct = c.id === chap.id;
               const short = shortPillTitle(c.title);
@@ -649,6 +659,14 @@ function renderHandbook(root) {
           ${allChapNodes.some((n) => n.isMarketGap) ? `<button type="button" class="filter-tab ${state.handbookFilter === "gap" ? "active" : ""}" data-hf="gap">2026 真题补漏 (${allChapNodes.filter((n) => n.isMarketGap).length})</button>` : ""}
           <button type="button" class="filter-tab ${state.handbookFilter === "todo" ? "active" : ""}" data-hf="todo">未过关 (${totalInChap - masteredInChap})</button>
           <button type="button" class="filter-tab ${state.handbookFilter === "mastered" ? "active" : ""}" data-hf="mastered">已真过关 (${masteredInChap})</button>
+          ${
+            pausedAlgoInChap.length > 0
+              ? `<button type="button" class="filter-tab algo-pause-pill" id="btn-toggle-paused-algo" title="算法专题已暂缓，改为在 Hot 100 刷题馆边刷题边学">
+                   ${state.showPausedAlgo ? `隐藏算法专题 (${pausedAlgoInChap.length})` : `算法专题已暂缓 (${pausedAlgoInChap.length}) · 点此显示`}
+                 </button>
+                 <button type="button" class="filter-tab" id="btn-chap-go-hot100">去刷题馆练算法 →</button>`
+              : ""
+          }
         </div>
 
         <!-- Connected Vertical Learning Metro Spine (isolated container so filtering never jumps ribbon!) -->
@@ -698,6 +716,12 @@ function renderHandbook(root) {
     e.currentTarget.closest("details")?.removeAttribute("open");
     actions.openCreateModal(chap.id);
   });
+  root.querySelector("#btn-toggle-paused-algo")?.addEventListener("click", () => {
+    state.showPausedAlgo = !state.showPausedAlgo;
+    localStorage.setItem("issuelens-show-algo-topics", state.showPausedAlgo ? "1" : "0");
+    renderHandbook(root);
+  });
+  root.querySelector("#btn-chap-go-hot100")?.addEventListener("click", () => actions.switchView("hot100"));
 
   const filterBtns = Array.from(root.querySelectorAll("[data-hf]"));
   filterBtns.forEach((btn) => {
@@ -1040,8 +1064,59 @@ function renderLibrary(root) {
   loadLibraryDoc(root);
 }
 
-/* ==================== VIEW 5: HOT 100 & INTERVIEW STRESS TESTS ==================== */
+/* ==================== VIEW 5: HOT 100 INTERACTIVE STUDIO & INTERVIEW STRESS TESTS ==================== */
+async function renderHot100ProblemDetail(root, probId) {
+  const { weeks, statusMap } = appData.hot100;
+  const flat = weeks.flatMap((w) => (w.problems || []).map((p) => ({ ...p, week: w.week, topic: w.topic })));
+  const idx = flat.findIndex((p) => p.id === probId);
+  const prob = idx >= 0 ? flat[idx] : { id: probId, label: probId, week: "" };
+  const prevProb = idx > 0 ? flat[idx - 1] : null;
+  const nextProb = idx >= 0 && idx < flat.length - 1 ? flat[idx + 1] : null;
+
+  root.innerHTML = `<div class="container-wide"><div class="paper-panel" style="padding:36px;text-align:center;color:var(--ink-muted);">正在加载「${escapeHtml(prob.label)}」动画演示与 Python 代码精讲…</div></div>`;
+
+  let guide = hot100GuideCache.get(probId) || null;
+  if (!guide) {
+    try {
+      const res = await fetch(`/api/hot100/guide?id=${encodeURIComponent(probId)}`);
+      if (res.status === 401) {
+        ensureAuthenticated().then(() => renderHot100(root));
+        return;
+      }
+      const out = await res.json();
+      if (res.ok && out?.guide) {
+        guide = out.guide;
+        hot100GuideCache.set(probId, guide);
+      }
+    } catch {
+      guide = null;
+    }
+  }
+  if (state.view !== "hot100" || state.activeHot100Id !== probId) return;
+  if (!guide) {
+    toast("暂未找到该题精讲数据，已返回刷题馆");
+    state.activeHot100Id = null;
+    renderHot100(root);
+    return;
+  }
+
+  root.innerHTML = `<div class="container-wide" id="hot100-studio-host"></div>`;
+  const host = root.querySelector("#hot100-studio-host");
+  renderHot100Studio(host, {
+    guide,
+    problem: prob,
+    status: statusMap[probId] || "none",
+    prevProb,
+    nextProb,
+    actions,
+  });
+}
+
 function renderHot100(root) {
+  if (state.activeHot100Id) {
+    renderHot100ProblemDetail(root, state.activeHot100Id);
+    return;
+  }
   const { weeks, stressTests, statusMap } = appData.hot100;
   let blind = 0, rev = 0, total = 0;
   weeks.forEach((w) => w.problems.forEach((p) => {
@@ -1068,14 +1143,14 @@ function renderHot100(root) {
     <div class="container-wide">
       <div class="hot100-summary-bar anim-rise">
         <div style="flex:1;min-width:260px;">
-          <span class="eyebrow mono">HOT 100 ANTI-INFLATION TRACKER</span>
-          <h1 style="margin:0 0 6px;font-family:var(--font-serif);font-size:29px;">算法 12 周打卡 &amp; 8 道高压压测题</h1>
-          <p style="margin:0;color:var(--ink-secondary);font-size:14.5px;">点题目标签切换状态：未刷 → 看解 AC（黄，待 48h 盲敲）→ 48h 盲敲稳过（绿）。</p>
+          <span class="eyebrow mono">HOT 100 INTERACTIVE PYTHON TUTOR · 动画 + 图解 + 力扣直达</span>
+          <h1 style="margin:0 0 6px;font-family:var(--font-serif);font-size:29px;">算法刷题精讲馆（点击任意题看动画与 Python 代码）</h1>
+          <p style="margin:0;color:var(--ink-secondary);font-size:14.5px;">点<strong>题名</strong>进入「逐步动画演示 + 实际 Python 代码讲解 + 力扣原题 + 相似题」；点左侧小圆点可快速切换状态（未刷 → 48h盲敲 → 盲敲稳过）。</p>
         </div>
         <div style="min-width:260px;">
           <div class="mono" style="font-size:12.5px;display:flex;justify-content:space-between;gap:12px;margin-bottom:6px;">
             <span style="color:var(--sage);font-weight:700;">● 盲敲稳过 ${blind}/${total} (${blindPct}%)</span>
-            <span style="color:var(--amber);font-weight:700;">● 待复测 ${rev}</span>
+            <span style="color:var(--amber);font-weight:700;">● 48h待复测 ${rev}</span>
           </div>
           <div class="progress-bar" style="height:8px;">
             <div class="pb-mastered" style="width:${blindPct}%;"></div>
@@ -1092,27 +1167,12 @@ function renderHot100(root) {
 
       ${
         visibleWeeks.length === 0
-          ? `<div class="paper-panel" style="text-align:center;padding:38px;margin-bottom:32px;color:var(--ink-muted);">当前筛选下暂无题目，切换到「全部题目」查看完整 12 周打卡清单。</div>`
+          ? `<div class="paper-panel" style="text-align:center;padding:38px;margin-bottom:32px;color:var(--ink-muted);">当前筛选下暂无题目，切换到「全部题目」查看完整 12 周刷题精讲。</div>`
           : `<div class="hot100-grid stagger-grid">
         ${visibleWeeks
           .map((w) => {
             const done = w.problems.filter((p) => statusMap[p.id] === "blind_ac").length;
             const revCnt = w.problems.filter((p) => statusMap[p.id] === "reviewed").length;
-            const algoNoteMap = {
-              W01: "kp-1.4.1",
-              W02: "kp-2.4.3",
-              W03: "kp-3.5.2",
-              W04: "kp-4.4.2",
-              W05: "kp-5.4.2",
-              W06: "kp-6.4.2",
-              W07: "kp-7.4.2",
-              W08: "kp-8.4.1",
-              W09: "kp-9.3.2",
-              W10: "kp-10.3.2",
-              W11: "kp-11.3.1",
-              W12: "kp-12.2.2",
-            };
-            const linkedNoteId = algoNoteMap[w.week] || "";
             return `
             <div class="paper-panel glow-card" style="padding:20px 22px;display:flex;flex-direction:column;">
               <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:10px;">
@@ -1122,22 +1182,22 @@ function renderHot100(root) {
                   <span class="mono" style="font-size:11.5px;color:var(--sage);font-weight:700;">${done}/${w.problems.length}</span>
                 </div>
               </div>
-              <div style="display:flex;flex-wrap:wrap;gap:7px;margin-bottom:12px;">
+              <div style="display:flex;flex-wrap:wrap;gap:8px;margin-bottom:12px;">
                 ${w.visibleProblems
                   .map((p) => {
                     const st = statusMap[p.id] || "none";
-                    const pre = st === "blind_ac" ? "✓ " : st === "reviewed" ? "~ " : "";
-                    return `<button type="button" class="prob-chip ${st}" data-prob="${escapeHtml(p.id)}">${pre}${escapeHtml(p.label)}</button>`;
+                    const dot = st === "blind_ac" ? "✓" : st === "reviewed" ? "~" : "○";
+                    const stTitle = st === "blind_ac" ? "盲敲稳过（点击切换）" : st === "reviewed" ? "看解 AC · 48h待盲敲（点击切换）" : "未刷（点击快速打卡）";
+                    return `
+                      <div class="prob-chip-group ${st}">
+                        <button type="button" class="prob-chip-dot mono" data-prob-toggle="${escapeHtml(p.id)}" title="${stTitle}" aria-label="${stTitle}">${dot}</button>
+                        <button type="button" class="prob-chip-open" data-prob-open="${escapeHtml(p.id)}" title="打开动画演示 + Python 代码精讲 + 力扣跳转">${escapeHtml(p.label)}</button>
+                      </div>`;
                   })
                   .join("")}
               </div>
               <div style="margin-top:auto;padding-top:10px;border-top:1px solid var(--border);display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;">
                 <span style="font-size:12px;color:var(--ink-muted);flex:1;min-width:180px;">过关标准：${escapeHtml(w.goal)}</span>
-                ${
-                  linkedNoteId && appData.nodes.some((n) => n.id === linkedNoteId)
-                    ? `<button type="button" class="pill-action" style="margin-left:auto;flex-shrink:0;" data-h100-note="${escapeHtml(linkedNoteId)}">精读本专题模板 →</button>`
-                    : ""
-                }
               </div>
             </div>`;
           })
@@ -1176,13 +1236,14 @@ function renderHot100(root) {
 
   root.querySelector("#btn-h100-start-stress")?.addEventListener("click", () => actions.startProjectStressMock());
 
-  root.querySelectorAll("[data-h100-note]").forEach((btn) => {
-    btn.addEventListener("click", () => actions.openNote(btn.dataset.h100Note));
+  root.querySelectorAll("[data-prob-open]").forEach((btn) => {
+    btn.addEventListener("click", () => actions.openHot100Problem(btn.dataset.probOpen));
   });
 
-  root.querySelectorAll("[data-prob]").forEach((btn) => {
-    btn.addEventListener("click", () => {
-      const id = btn.dataset.prob;
+  root.querySelectorAll("[data-prob-toggle]").forEach((btn) => {
+    btn.addEventListener("click", (e) => {
+      e.stopPropagation();
+      const id = btn.dataset.probToggle;
       const cur = statusMap[id] || "none";
       const next = cur === "none" ? "reviewed" : cur === "reviewed" ? "blind_ac" : "none";
       actions.toggleHot100(id, next);
@@ -1290,6 +1351,7 @@ function renderCurrentView(opts = {}) {
   cleanupMockInterview();
   cleanupBookshelf3D();
   cleanupHomeReveal();
+  stopHot100TutorTimer();
   if (!opts.skipHash) syncHashFromState(Boolean(opts.replaceHash));
   renderTopNav();
   const root = document.getElementById("view-root");
@@ -1348,7 +1410,21 @@ const actions = {
       state.mockFocusNodeId = null;
       state.mockMode = "deep_drill";
     }
+    if (viewName === "hot100") {
+      state.activeHot100Id = null;
+    }
     state.view = viewName;
+    renderCurrentView();
+  },
+  openHot100Problem(probId) {
+    if (!probId) return;
+    state.activeHot100Id = probId;
+    state.view = "hot100";
+    renderCurrentView();
+  },
+  closeHot100Studio() {
+    state.activeHot100Id = null;
+    state.view = "hot100";
     renderCurrentView();
   },
   startMockForNode(nodeId) {
@@ -1511,14 +1587,20 @@ const actions = {
     }
   },
 
-  async toggleHot100(id, next) {
+  async toggleHot100(id, next, opts = {}) {
     const prev = appData.hot100.statusMap[id];
     appData.hot100.statusMap[id] = next;
     try {
       const out = await apiPost("/api/hot100/toggle", { id, status: next });
       if (out?.srsReviews) appData.srsReviews = out.srsReviews;
       if (out?.studyActivity) appData.studyActivity = out.studyActivity;
-      renderCurrentView({ preserveScroll: true, skipHash: true });
+      if (next === "reviewed") toast("✓ 已标「看解 AC」· 48h 后提醒盲敲复测");
+      else if (next === "blind_ac") toast("✦ 已标「盲敲稳过」· 7 天后巩固");
+      else toast("已重置为未刷");
+      renderTopNav();
+      if (!opts.stayInStudio) {
+        renderCurrentView({ preserveScroll: true, skipHash: true });
+      }
     } catch (err) {
       if (prev === undefined) delete appData.hot100.statusMap[id];
       else appData.hot100.statusMap[id] = prev;

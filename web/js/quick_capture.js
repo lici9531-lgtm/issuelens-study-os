@@ -41,6 +41,13 @@ function weekRank(w) {
   return m ? Number(m[1]) : 99;
 }
 
+export function isAlgorithmTopicNode(node) {
+  if (!node) return false;
+  const sec = String(node.section || "");
+  const code = String(node.code || "");
+  return sec.includes("算法专题") || code === "12.2.2";
+}
+
 function formatCooldownLabel(secRemaining) {
   const s = Math.max(0, Number(secRemaining || 0));
   const hrs = Math.ceil(s / 3600);
@@ -52,23 +59,27 @@ function formatCooldownLabel(secRemaining) {
 
 /**
  * Pick the truly next sequential mainline lesson:
+ * - Skips paused LeetCode algorithm-topic nodes (replaced by daily Hot 100 interactive problem studio!).
  * - Advances IMMEDIATELY to the next `todo` lesson once you mark the current lesson `partial` (初过),
  *   so newly `partial` lessons enter their 48h SRS cooldown instead of blocking daily forward progress!
- * - Falls back to `partial` lessons only after all `todo` lessons in the catalog are finished.
  * - Treats both `partial` and `mastered` as learned prerequisites.
  */
 export function pickSequentialNextNode(nodes) {
-  const all = nodes || [];
+  const all = (nodes || []).filter((n) => !isAlgorithmTopicNode(n));
   const todoNodes = all.filter((n) => n.status === "todo");
   const candidates = todoNodes.length > 0 ? todoNodes : all.filter((n) => n.status !== "mastered");
-  if (!candidates.length) return all[0] || null;
+  if (!candidates.length) return all[0] || (nodes || [])[0] || null;
 
-  const nodeMap = new Map(all.map((n) => [n.id, n]));
+  const nodeMap = new Map((nodes || []).map((n) => [n.id, n]));
   const freqRank = { S: 0, A: 1, B: 2 };
   const isLearned = (st) => st === "partial" || st === "mastered";
   const isPrereqMet = (n) =>
     !Array.isArray(n.prerequisites) ||
-    n.prerequisites.every((p) => isLearned(nodeMap.get(p.id)?.status || p.status));
+    n.prerequisites.every((p) => {
+      const pn = nodeMap.get(p.id);
+      if (pn && isAlgorithmTopicNode(pn)) return true;
+      return isLearned(pn?.status || p.status);
+    });
 
   // Group by earliest week first
   const minWeek = Math.min(...candidates.map((n) => weekRank(n.week)));
@@ -84,12 +95,12 @@ export function pickSequentialNextNode(nodes) {
     return String(a.code || "").localeCompare(String(b.code || ""), "zh-CN", { numeric: true });
   });
 
-  // If the top pick has an unstarted (`todo`) prerequisite, surface that prerequisite first!
+  // If the top pick has an unstarted (`todo`) non-paused prerequisite, surface that prerequisite first!
   const top = sorted[0];
   if (top && Array.isArray(top.prerequisites)) {
     const unmet = top.prerequisites
       .map((p) => nodeMap.get(p.id))
-      .find((pn) => pn && !isLearned(pn.status));
+      .find((pn) => pn && !isAlgorithmTopicNode(pn) && !isLearned(pn.status));
     if (unmet) return unmet;
   }
   return top;
@@ -97,17 +108,30 @@ export function pickSequentialNextNode(nodes) {
 
 /**
  * Compute a scientifically ordered, honest Daily Study Plan:
+ * - Pauses 27 LeetCode algorithm-topic chapters; replaces them with daily interactive Hot 100 practice!
  * - Newly marked `partial` (初过) nodes enter 48h SRS cooldown and never nag immediately.
- * - Step 1 surfaces ONLY genuinely due reviews (`nextDueAt <= now`), respecting 48h -> 7d -> 15d -> 30d spacing.
- * - Step 2 advances smoothly to the next `todo` mainline lesson.
+ * - Step 1: Due SRS reviews only (`nextDueAt <= now`).
+ * - Step 2: Next unstarted (`todo`) Backend / AI mainline lesson.
+ * - Step 3: Today's 1 Hot 100 interactive problem (Animation + Python Code + LeetCode Link).
  */
 export function renderDailyFocusHtml(appData) {
   const { nodes = [], weakNodeIds = [], srsReviews = {}, hot100 = {}, progress = {}, resolvedBlindspots = [] } = appData || {};
+  const activeNodes = nodes.filter((n) => !isAlgorithmTopicNode(n));
+  const pausedAlgoCount = nodes.length - activeNodes.length;
   const nodeMap = new Map(nodes.map((n) => [n.id, n]));
   const nowSec = Math.floor(Date.now() / 1000);
   const pace = localStorage.getItem("issuelens-daily-pace") === "full" ? "full" : "light";
 
   const hMap = hot100?.statusMap || {};
+  const allHotProbs = (hot100?.weeks || []).flatMap((w) =>
+    (w.problems || []).map((p) => ({ ...p, week: w.week, topic: w.topic }))
+  );
+  const nextHotProb =
+    allHotProbs.find((p) => !hMap[p.id] || hMap[p.id] === "none") ||
+    allHotProbs.find((p) => hMap[p.id] === "reviewed") ||
+    allHotProbs[0] ||
+    null;
+
   const reviewedHotList = Object.entries(hMap)
     .filter(([, st]) => st === "reviewed")
     .map(([id]) => id);
@@ -117,19 +141,19 @@ export function renderDailyFocusHtml(appData) {
   });
   const openBlindspots = (progress?.blindspots || []).filter((b) => !resolvedBlindspots.includes(b.id));
 
-  // Strictly due SRS nodes (`nextDueAt <= now` and already studied)
+  // Strictly due SRS nodes (`nextDueAt <= now` and already studied, excluding paused algo topics)
   const dueSrsEntries = Object.entries(srsReviews)
     .filter(([id, rec]) => {
       if (!rec || Number(rec.nextDueAt || 0) > nowSec) return false;
       const n = nodeMap.get(id);
-      return Boolean(n && n.status !== "todo");
+      return Boolean(n && !isAlgorithmTopicNode(n) && n.status !== "todo");
     })
     .sort((a, b) => Number(a[1].nextDueAt || 0) - Number(b[1].nextDueAt || 0));
   const dueSrsIds = new Set(dueSrsEntries.map(([id]) => id));
   const dueSrsNodes = dueSrsEntries.map(([id]) => nodeMap.get(id));
 
   // Legacy `partial` nodes without any SRS timestamp still qualify as due; ones with future `nextDueAt` stay in cooldown!
-  const dueLegacyPartialNodes = nodes
+  const dueLegacyPartialNodes = activeNodes
     .filter((n) => {
       if (n.status !== "partial" || dueSrsIds.has(n.id)) return false;
       const rec = srsReviews?.[n.id];
@@ -141,7 +165,7 @@ export function renderDailyFocusHtml(appData) {
     .filter(([id, rec]) => {
       if (!rec || Number(rec.nextDueAt || 0) <= nowSec) return false;
       const n = nodeMap.get(id);
-      return Boolean((n && n.status !== "todo") || (rec.kind === "hot100" && hMap[id] === "reviewed"));
+      return Boolean((n && !isAlgorithmTopicNode(n) && n.status !== "todo") || (rec.kind === "hot100" && hMap[id] === "reviewed"));
     })
     .sort((a, b) => Number(a[1].nextDueAt || 0) - Number(b[1].nextDueAt || 0));
 
@@ -149,8 +173,8 @@ export function renderDailyFocusHtml(appData) {
   const activeWeekNum = mainlinePick ? weekRank(mainlinePick.week) : 1;
   const activeWeekLabel = mainlinePick?.week || "W01";
 
-  // Earlier + current-week real unmastered count
-  const backlogNodes = nodes
+  // Earlier + current-week real unmastered count (excluding paused algorithm-topic chapters!)
+  const backlogNodes = activeNodes
     .filter((n) => n.status !== "mastered" && weekRank(n.week) <= Math.max(3, activeWeekNum))
     .sort((a, b) => weekRank(a.week) - weekRank(b.week));
 
@@ -173,9 +197,9 @@ export function renderDailyFocusHtml(appData) {
     step1 = {
       kicker: `STEP 01 · 算法盲敲到期（共 ${dueHotList.length} 题）`,
       title: dueHotList[0],
-      sub: `48h 冷却已满的 ${dueHotList.length} 道题（${dueHotList.slice(0, 2).join(" / ")}）不看题解手敲一遍`,
-      cta: "去 Hot 100 盲敲 →",
-      actionAttr: 'data-df-view="hot100"',
+      sub: `48h 冷却已满的 ${dueHotList.length} 道题，打开精讲室合上代码先盲敲，再对照动画复盘`,
+      cta: "打开此题盲敲复盘 →",
+      actionAttr: `data-df-hot100-prob="${escapeHtml(dueHotList[0])}"`,
       tone: "amber",
     };
   } else if (dueLegacyPartialNodes.length > 0) {
@@ -199,59 +223,57 @@ export function renderDailyFocusHtml(appData) {
       sub:
         upcomingCooling.length > 0
           ? `初过内容正按 48h→7d→15d→30d 科学沉淀，下一项「${nextLabel}」将在 ${nextWhen} 提醒`
-          : "今天可以直接推进主线新课，学完点「初过」即自动进入 48h 冷却排期",
-      cta: "查看 Hot 100 →",
+          : "今天可以直接推进后端/AI 主线新课，学完点「初过」即自动进入 48h 冷却排期",
+      cta: "去刷题馆看看 →",
       actionAttr: 'data-df-view="hot100"',
       tone: "sage",
     };
   }
 
-  // Step 2: Strict chronological next unstarted (`todo`) mainline lesson!
+  // Step 2: Strict chronological next unstarted (`todo`) Backend / AI mainline lesson (Algorithm topics paused!)
   const unmetPrereq = (mainlinePick?.prerequisites || []).find((p) => {
-    const st = nodeMap.get(p.id)?.status || p.status;
+    const pn = nodeMap.get(p.id);
+    if (pn && isAlgorithmTopicNode(pn)) return false;
+    const st = pn?.status || p.status;
     return st !== "partial" && st !== "mastered";
   });
   const step2 = mainlinePick
     ? {
-        kicker: `STEP 02 · 按顺序推进 ${mainlinePick.week}（初过自动切下一节）`,
+        kicker: `STEP 02 · 后端/AI 主线 ${mainlinePick.week}（已跳过算法专题）`,
         title: `${mainlinePick.week} ${mainlinePick.code} ${mainlinePick.title}`,
         sub: unmetPrereq
           ? `建议先看前置 ${unmetPrereq.code}；进页默认「小白启蒙」先用 12 岁大白话看懂`
           : mainlinePick.status === "todo"
-            ? "未学新课：学完点「初过」立刻切下一节，系统将在 48h 后自动弹出盲测复习"
-            : "全书新课已刷完，继续把剩余「初过」节点逐篇升级为真过关",
+            ? "未学新课：看图解 + 必背重点后点「初过」立刻切下一节，48h 后自动提醒复测"
+            : "主线新课已全部初过，继续把剩余节点逐篇升级为真过关",
         cta: mainlinePick.status === "todo" ? "用 12 岁白话开读 →" : "继续攻克 →",
         actionAttr: `data-df-note="${escapeHtml(mainlinePick.id)}"`,
         tone: "cobalt",
       }
     : null;
 
-  // Step 3: Anti-self-deception verification (targets weak radar or open blindspots)
+  // Step 3: Daily 1 Hot 100 Algorithm Problem (Interactive Animation + Python Code + LeetCode Link!)
   const weakCnt = weakNodeIds.length;
-  const step3 = {
-    kicker: pace === "full" ? "STEP 03 · 35 MIN · 验收与错题销账" : "STEP 03 · 5 MIN · 费曼开口验收",
-    title:
-      weakCnt > 0
-        ? `消灭 ${weakCnt} 项模面薄弱雷达`
-        : openBlindspots.length > 0
-          ? `核销 ${openBlindspots.length} 条历史模面错题`
-          : "开启 1 轮 3 分钟模拟面试官",
-    sub:
-      weakCnt > 0
-        ? "先用大白话讲透，再脱稿写关键词把红点逐个打绿"
-        : openBlindspots.length > 0
-          ? `首要盲区：${openBlindspots[0].title}`
-          : "用「能给 12 岁孩子讲懂」的标准检验今天刚学的 1 节",
-    cta: openBlindspots.length > 0 && weakCnt === 0 ? "定位首要盲区 →" : "开始抽考 →",
-    actionAttr:
-      openBlindspots.length > 0 && weakCnt === 0 && openBlindspots[0].relatedNodeId
-        ? `data-df-note="${escapeHtml(openBlindspots[0].relatedNodeId)}"`
-        : 'data-df-view="mock"',
-    tone: "sage",
-  };
+  const step3 = nextHotProb
+    ? {
+        kicker: `STEP 03 · 每日 1 道算法题（动画 + Python 精讲）`,
+        title: `${nextHotProb.week} · ${nextHotProb.label}`,
+        sub: `专题：${nextHotProb.topic} · 含逐步动画演示、实际 Python 代码讲解、力扣直达与相似题举一反三`,
+        cta: "看动画 + Python 精讲 →",
+        actionAttr: `data-df-hot100-prob="${escapeHtml(nextHotProb.id)}"`,
+        tone: "sage",
+      }
+    : {
+        kicker: "STEP 03 · 5 MIN · 费曼开口验收",
+        title: weakCnt > 0 ? `消灭 ${weakCnt} 项模面薄弱雷达` : "开启 1 轮 3 分钟模拟面试官",
+        sub: "用「能给 12 岁孩子讲懂」的标准检验今天刚学的 1 节",
+        cta: "开始抽考 →",
+        actionAttr: 'data-df-view="mock"',
+        tone: "sage",
+      };
 
-  const sMastered = nodes.filter((n) => n.interviewFreq === "S" && n.status === "mastered").length;
-  const sTotal = Math.max(1, nodes.filter((n) => n.interviewFreq === "S").length);
+  const sMastered = activeNodes.filter((n) => n.interviewFreq === "S" && n.status === "mastered").length;
+  const sTotal = Math.max(1, activeNodes.filter((n) => n.interviewFreq === "S").length);
 
   // Full 2.5h Mode extra backlog breakdown pills so user sees EVERY earlier gap transparently!
   const backlogPreview = backlogNodes.slice(0, 6);
@@ -260,7 +282,7 @@ export function renderDailyFocusHtml(appData) {
     <section class="daily-focus-strip reveal-on-scroll" id="daily-focus-strip" aria-label="科学顺序每日学习计划">
       <div class="df-head">
         <div>
-          <span class="eyebrow mono" style="margin-bottom:3px;">SEQUENTIAL STUDY PLAN · 先清前面欠账 · 绝不跳级</span>
+          <span class="eyebrow mono" style="margin-bottom:3px;">SEQUENTIAL STUDY PLAN · 后端/AI 主线 + 每日 1 题动画刷题</span>
           <h2 class="df-title">今日科学学习路径（当前主线锚定 ${escapeHtml(activeWeekLabel)}）</h2>
         </div>
         <div class="df-meta mono">
@@ -275,10 +297,10 @@ export function renderDailyFocusHtml(appData) {
 
       <!-- Honest Backlog Bar: Never hide earlier unfinished work! -->
       <div class="df-backlog-bar mono">
-        <span class="df-backlog-label">前面欠账全景：</span>
-        <span>W01–${escapeHtml(activeWeekNum <= 3 ? "W03" : activeWeekLabel)} 未过关 <strong>${backlogNodes.length}</strong> 篇</span>
+        <span class="df-backlog-label">进度速览：</span>
+        <span>后端/AI 未过关 <strong>${backlogNodes.length}</strong> 篇</span>
         <span>·</span>
-        <span>Hot 100 待盲敲 <strong>${reviewedHotList.length}</strong> 题</span>
+        <span>算法专题已暂缓 <strong>${pausedAlgoCount}</strong> 节（改在 Hot 100 刷题学）</span>
         <span>·</span>
         <span>待销账错题 <strong>${openBlindspots.length}</strong> 条</span>
         ${

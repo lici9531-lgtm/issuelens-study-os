@@ -1413,6 +1413,21 @@ class StudyHandbookHandler(BaseHTTPRequestHandler):
             })
             return
 
+        if route == "/api/hot100/guide":
+            pid = qs.get("id", [""])[0].strip()
+            if not pid or len(pid) > 160:
+                self._send_json({"error": "missing or invalid problem id"}, 400)
+                return
+            from hot100_guides import get_hot100_guide
+
+            hot_weeks = parse_hot100_and_interviews().get("weeks", [])
+            guide = get_hot100_guide(pid, hot_weeks)
+            if not guide:
+                self._send_json({"error": "guide not found"}, 404)
+                return
+            self._send_json({"ok": True, "guide": guide})
+            return
+
         if route == "/api/download_pdf":
             pid = qs.get("id", [""])[0]
             fp: Path | None = None
