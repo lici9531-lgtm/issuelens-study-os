@@ -293,7 +293,7 @@ export function renderBookshelfHeroHtml({ parts, chapters, nodes, progress, tota
                 <span>${escapeHtml(active.nextNoteLabel)}</span>
               </button>
               <button type="button" class="press-btn-scroll mono" id="pp-scroll-sim">
-                <span>↓ 进入第二屏：Samwho 活体流量引擎</span>
+                <span>→ 进入演练台：Samwho 活体流量引擎</span>
               </button>
             </div>
           </div>`
@@ -317,7 +317,7 @@ export function cleanupBookshelf3D() {
   bookshelfCleanup = [];
 }
 
-export function mountBookshelf3D(root, { parts, chapters, nodes, onOpenChapter, onOpenNote } = {}) {
+export function mountBookshelf3D(root, { parts, chapters, nodes, onOpenChapter, onOpenNote, onOpenLab } = {}) {
   cleanupBookshelf3D();
   if (!root) return;
 
@@ -639,7 +639,11 @@ export function mountBookshelf3D(root, { parts, chapters, nodes, onOpenChapter, 
   };
   const onScrollSimClick = () => {
     const sim = root.querySelector("#samwho-sim-section");
-    if (sim) sim.scrollIntoView({ behavior: reducedMotion ? "auto" : "smooth", block: "start" });
+    if (sim) {
+      sim.scrollIntoView({ behavior: reducedMotion ? "auto" : "smooth", block: "start" });
+      return;
+    }
+    onOpenLab?.("live-flow");
   };
   const onResize = () => updateTargets();
 

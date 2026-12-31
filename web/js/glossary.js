@@ -220,6 +220,7 @@ const SKIP_TAGS = new Set([
   "PRE",
   "CODE",
   "BUTTON",
+  "SUMMARY",
   "A",
   "H1",
   "H2",
@@ -301,7 +302,7 @@ export function annotateGlossaryInContainer(rootEl) {
         if (!node.nodeValue || !node.nodeValue.trim()) return NodeFilter.FILTER_REJECT;
         let p = node.parentElement;
         while (p && p !== scope) {
-          if (SKIP_TAGS.has(p.tagName) || p.classList.contains("gloss-term")) {
+          if (SKIP_TAGS.has(p.tagName) || p.classList.contains("gloss-term") || p.classList.contains("math-inline")) {
             return NodeFilter.FILTER_REJECT;
           }
           p = p.parentElement;

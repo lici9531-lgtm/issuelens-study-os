@@ -21,6 +21,7 @@ import { highlightCode } from "./highlighter.js";
 import { buildAntigravityGrillPrompt, buildFeynmanKidTutorPrompt, copyTextWithFallback } from "./quick_capture.js";
 import { mountStepperWidget, cleanupSteppers } from "./steppers.js";
 import { escapeHtml } from "./utils.js";
+import { fmtRichText } from "./math_render.js";
 import { annotateGlossaryInContainer, initGlossaryPopover } from "./glossary.js";
 
 let activeScrollCleanup = null;
@@ -39,18 +40,6 @@ function isSafeAssetUrl(url) {
   const u = String(url || "").trim();
   if (!u || /\.\.|[\s"'<>]/.test(u)) return false;
   return /^(\/api\/asset\?path=|\.\/assets\/|assets\/)/.test(u);
-}
-
-function fmtRichText(s) {
-  const codeSpans = [];
-  let out = escapeHtml(s || "").replace(/`([^`]+)`/g, (_, code) => {
-    const token = `\u0000CODE${codeSpans.length}\u0000`;
-    codeSpans.push(`<code>${code}</code>`);
-    return token;
-  });
-  out = out.replace(/\*\*([\s\S]+?)\*\*/g, "<strong>$1</strong>");
-  out = out.replace(/\u0000CODE(\d+)\u0000/g, (_, idx) => codeSpans[Number(idx)] || "");
-  return out;
 }
 
 function cleanZhTitle(s) {

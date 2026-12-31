@@ -573,6 +573,47 @@ class CatalogTeachTestAlignmentTest(unittest.TestCase):
             self.assertIn(scope, src)
         self.assertIn("mouseover", src)
 
+    def test_p0_hardening_guards(self) -> None:
+        # 1. Dockerfile must copy all Hot 100 guide modules
+        dockerfile = (server.ROOT_DIR / "Dockerfile").read_text(encoding="utf-8")
+        for mod in ("hot100_guides.py", "hot100_guides_p1.py", "hot100_guides_p2.py"):
+            self.assertIn(mod, dockerfile, f"Dockerfile missing {mod}")
+
+        # 2. Hot 100 tutor must use single-pass highlightCode (no broken highlightPyLine)
+        tutor_js = (server.WEB_DIR / "js" / "hot100_tutor.js").read_text(encoding="utf-8")
+        self.assertIn('from "./highlighter.js"', tutor_js)
+        self.assertNotIn("highlightPyLine", tutor_js)
+
+        # 3. Offline math renderer must exist and be registered in SW + note_view + app
+        math_js = server.WEB_DIR / "js" / "math_render.js"
+        self.assertTrue(math_js.is_file(), "Missing web/js/math_render.js")
+        self.assertIn("/js/math_render.js", (server.WEB_DIR / "sw.js").read_text(encoding="utf-8"))
+        self.assertIn('from "./math_render.js"', (server.WEB_DIR / "js" / "note_view.js").read_text(encoding="utf-8"))
+        self.assertIn('from "./math_render.js"', (server.WEB_DIR / "js" / "app.js").read_text(encoding="utf-8"))
+
+        # 4. Bookshelf CTA must wire onOpenLab("live-flow")
+        shelf_js = (server.WEB_DIR / "js" / "bookshelf_3d.js").read_text(encoding="utf-8")
+        self.assertIn('onOpenLab?.("live-flow")', shelf_js)
+
+        # 5. Firestore load_firestore_state must fail closed (raise FirestorePersistenceError) on HTTP 503
+        cloud_store.invalidate_state_cache()
+        with mock.patch.dict(os.environ, {"ISSUELENS_USE_FIRESTORE": "1", "GOOGLE_CLOUD_PROJECT": "demo-proj"}):
+            with mock.patch.object(
+                cloud_store,
+                "_firestore_request",
+                side_effect=urllib.error.HTTPError("https://firestore.googleapis.com", 503, "Unavailable", {}, None),
+            ):
+                with self.assertRaises(cloud_store.FirestorePersistenceError):
+                    cloud_store.load_firestore_state(force_refresh=True)
+
+            # While HTTP 404 (brand-new DB) still cleanly returns None
+            with mock.patch.object(
+                cloud_store,
+                "_firestore_request",
+                side_effect=urllib.error.HTTPError("https://firestore.googleapis.com", 404, "Not Found", {}, None),
+            ):
+                self.assertIsNone(cloud_store.load_firestore_state(force_refresh=True))
+
 
 if __name__ == "__main__":
     unittest.main()

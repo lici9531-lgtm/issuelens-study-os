@@ -6724,10 +6724,12 @@ body.is-auth-locked .mobile-nav-backdrop {
   white-space: pre;
 }
 .ht-lc .tok-kw { color: #c084fc; font-weight: 600; }
-.ht-lc .tok-bi { color: #38bdf8; }
-.ht-lc .tok-str { color: #86efac; }
-.ht-lc .tok-num { color: #fbbf24; }
-.ht-lc .tok-cm { color: #94a3b8; font-style: italic; }
+.ht-lc .tok-type { color: #38bdf8; }
+.ht-lc .tok-fn { color: #93c5fd; }
+.ht-lc .tok-string { color: #86efac; }
+.ht-lc .tok-number { color: #fbbf24; }
+.ht-lc .tok-deco { color: #fde68a; }
+.ht-lc .tok-comment { color: #94a3b8; font-style: italic; }
 
 .ht-sub-block {
   margin-top: 14px;
@@ -6855,3 +6857,92 @@ body.is-auth-locked .mobile-nav-backdrop {
     padding-top: 12px;
   }
 }
+
+/* ==================== OFFLINE EDITORIAL INLINE MATH ==================== */
+.math-inline {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 1px;
+  font-family: "Cambria Math", "STIX Two Math", "Times New Roman", Georgia, serif;
+  font-size: 1.03em;
+  line-height: 1.25;
+  color: var(--ink);
+  padding: 0 2px;
+  vertical-align: baseline;
+}
+.math-var {
+  font-style: italic;
+  font-weight: 500;
+}
+.math-rm, .math-op {
+  font-style: normal;
+  font-family: var(--font-sans);
+  font-size: 0.92em;
+  font-weight: 600;
+}
+.math-op {
+  margin-right: 1px;
+}
+.math-bf {
+  font-style: normal;
+  font-weight: 700;
+}
+.math-bb {
+  font-style: normal;
+  font-weight: 700;
+}
+.math-sub, .math-sup {
+  font-size: 0.72em;
+  line-height: 0;
+}
+.math-frac {
+  display: inline-flex;
+  flex-direction: column;
+  align-items: center;
+  vertical-align: middle;
+  margin: 0 3px;
+  font-size: 0.86em;
+  line-height: 1.15;
+}
+.math-num {
+  padding: 0 3px 1px;
+  border-bottom: 1px solid currentColor;
+  text-align: center;
+}
+.math-den {
+  padding: 1px 3px 0;
+  text-align: center;
+}
+.math-sqrt {
+  display: inline-flex;
+  align-items: baseline;
+}
+.math-rad {
+  font-weight: 600;
+  margin-right: 1px;
+}
+.math-rad-body {
+  border-top: 1px solid currentColor;
+  padding: 0 2px;
+}
+.math-bigop {
+  font-size: 1.12em;
+  margin-right: 2px;
+}
+.math-hat {
+  position: relative;
+  display: inline-block;
+}
+.math-hat-mark {
+  position: absolute;
+  top: -0.45em;
+  left: 50%;
+  transform: translateX(-50%);
+  font-size: 0.75em;
+  line-height: 1;
+  pointer-events: none;
+}
+.math-delim {
+  font-size: 1.08em;
+}
+

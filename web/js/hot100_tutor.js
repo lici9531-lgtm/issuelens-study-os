@@ -6,6 +6,7 @@
  */
 
 import { escapeHtml, isSafeUrl } from "./utils.js";
+import { highlightCode } from "./highlighter.js";
 import { copyTextWithFallback } from "./quick_capture.js";
 import { annotateGlossaryInContainer, initGlossaryPopover } from "./glossary.js";
 
@@ -25,32 +26,6 @@ function resolveDiagramSrc(diag) {
   }
   const p = String(diag.path).trim();
   return isSafeUrl(p, false) ? p : "";
-}
-
-function highlightPyLine(line) {
-  let s = escapeHtml(line);
-  // Split inline comment first
-  let comment = "";
-  const hashIdx = s.indexOf("#");
-  if (hashIdx >= 0) {
-    comment = `<span class="tok-cm">${s.slice(hashIdx)}</span>`;
-    s = s.slice(0, hashIdx);
-  }
-  // Strings
-  s = s.replace(/(&quot;[^&]*?&quot;|&#39;[^&]*?&#39;)/g, '<span class="tok-str">$1</span>');
-  // Keywords
-  s = s.replace(
-    /\b(def|class|return|if|elif|else|for|while|in|not|and|or|break|continue|pass|None|True|False|from|import|as|nonlocal|lambda|yield)\b/g,
-    '<span class="tok-kw">$1</span>'
-  );
-  // Builtins / types
-  s = s.replace(
-    /\b(list|dict|set|tuple|int|str|bool|float|len|range|enumerate|min|max|sum|sorted|abs|zip|deque|heapq|defaultdict|Counter|inf)\b/g,
-    '<span class="tok-bi">$1</span>'
-  );
-  // Numbers
-  s = s.replace(/\b(\d+)\b/g, '<span class="tok-num">$1</span>');
-  return s + comment;
 }
 
 function renderPointerMap(pointers) {
@@ -516,7 +491,7 @@ export function renderHot100Studio(container, { guide, problem, status, prevProb
                 (ln, i) => `
               <div class="ht-code-line" data-code-line="${i + 1}">
                 <span class="ht-ln mono">${i + 1}</span>
-                <code class="ht-lc">${highlightPyLine(ln) || " "}</code>
+                <code class="ht-lc">${highlightCode(ln, "python") || " "}</code>
               </div>`
               )
               .join("")}

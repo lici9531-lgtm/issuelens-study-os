@@ -274,8 +274,12 @@ def load_firestore_state(*, force_refresh: bool = False) -> dict[str, Any] | Non
                 _SAVED_SHARDS_INITIALIZED = True
                 return None
             print(f"[cloud_store] Firestore load HTTP {exc.code}", flush=True)
+            raise FirestorePersistenceError(f"云端 Firestore 读取失败（HTTP {exc.code}），已拒绝回退以防覆盖学习进度") from exc
+        except FirestorePersistenceError:
+            raise
         except Exception as exc:
             print(f"[cloud_store] Firestore load error: {exc}", flush=True)
+            raise FirestorePersistenceError(f"云端 Firestore 读取异常，已拒绝回退以防覆盖学习进度：{exc}") from exc
         return None
 
 

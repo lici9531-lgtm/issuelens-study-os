@@ -22,7 +22,8 @@ const PY_KW = new Set([
 
 const PY_BUILTIN = new Set([
   "dict", "list", "set", "tuple", "str", "int", "float", "bool", "bytes",
-  "len", "range", "enumerate", "zip", "min", "max", "sum", "sorted", "print",
+  "len", "range", "enumerate", "zip", "min", "max", "sum", "sorted", "abs", "print",
+  "deque", "heapq", "defaultdict", "Counter", "inf", "ord", "chr", "reversed",
   "isinstance", "ValueError", "TypeError", "RuntimeError", "Exception",
   "Annotated", "Literal", "BaseModel", "Field", "Depends", "AsyncGenerator",
 ]);

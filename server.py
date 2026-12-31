@@ -192,6 +192,8 @@ def _detect_image_header(data: bytes) -> tuple[str, int, int] | None:
 _CACHE_LOCK = threading.RLock()
 _CATALOG_CACHE: tuple[tuple[str, int], dict[str, Any]] | None = None
 _BOOTSTRAP_CACHE: tuple[bytes, bytes, str] | None = None  # (raw_json, gzip_json, etag)
+_BOOTSTRAP_CACHE_AT: float = 0.0
+_BOOTSTRAP_CACHE_TTL: float = 8.0  # seconds in Firestore mode
 
 
 def is_cloud_run() -> bool:
@@ -212,9 +214,10 @@ def get_runtime_capabilities() -> dict[str, Any]:
 
 
 def invalidate_bootstrap_cache() -> None:
-    global _BOOTSTRAP_CACHE
+    global _BOOTSTRAP_CACHE, _BOOTSTRAP_CACHE_AT
     with _CACHE_LOCK:
         _BOOTSTRAP_CACHE = None
+        _BOOTSTRAP_CACHE_AT = 0.0
 
 
 def load_user_state(*, force_refresh: bool = False) -> dict[str, Any]:
@@ -889,12 +892,18 @@ def build_bootstrap_payload(*, force_refresh: bool = False) -> dict[str, Any]:
 
 def get_cached_bootstrap_response(*, force_refresh: bool = False) -> tuple[bytes, bytes, str]:
     """Return (raw_json_bytes, gzip_json_bytes, etag) with fast in-memory caching."""
-    global _BOOTSTRAP_CACHE
+    global _BOOTSTRAP_CACHE, _BOOTSTRAP_CACHE_AT
     if force_refresh:
         invalidate_state_cache()
         invalidate_bootstrap_cache()
+    now = time.time()
     with _CACHE_LOCK:
-        if _BOOTSTRAP_CACHE is not None and not force_refresh:
+        cache_fresh = (
+            _BOOTSTRAP_CACHE is not None
+            and not force_refresh
+            and (not is_firestore_enabled() or (now - _BOOTSTRAP_CACHE_AT) < _BOOTSTRAP_CACHE_TTL)
+        )
+        if cache_fresh:
             return _BOOTSTRAP_CACHE
     payload = build_bootstrap_payload(force_refresh=force_refresh)
     raw = json.dumps(payload, ensure_ascii=False).encode("utf-8")
@@ -902,6 +911,7 @@ def get_cached_bootstrap_response(*, force_refresh: bool = False) -> tuple[bytes
     etag = f'"{hashlib.sha256(raw).hexdigest()[:24]}"'
     with _CACHE_LOCK:
         _BOOTSTRAP_CACHE = (raw, gz, etag)
+        _BOOTSTRAP_CACHE_AT = time.time()
     return raw, gz, etag
 
 
@@ -1297,7 +1307,11 @@ class StudyHandbookHandler(BaseHTTPRequestHandler):
 
         if route in ("/api/bootstrap", "/api/sync"):
             is_sync = route == "/api/sync"
-            raw, gz, etag = get_cached_bootstrap_response(force_refresh=is_sync)
+            try:
+                raw, gz, etag = get_cached_bootstrap_response(force_refresh=is_sync)
+            except FirestorePersistenceError as exc:
+                self._send_json({"error": str(exc)}, 503)
+                return
             cc = "no-store" if is_sync else "private, no-cache"
             self._send_bytes(
                 raw,
@@ -1739,7 +1753,7 @@ class StudyHandbookHandler(BaseHTTPRequestHandler):
                 self._send_json({"error": str(exc)}, 503)
 
     def _handle_post_locked(self, route: str, body: dict[str, Any]) -> None:
-        state = load_user_state()
+        state = load_user_state(force_refresh=is_firestore_enabled())
 
         if route == "/api/ingest/rich":
             mode = str(body.get("mode", "new") or "new").strip().lower()

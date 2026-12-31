@@ -24,6 +24,7 @@ import {
 import { renderHot100Studio, stopHot100TutorTimer } from "./hot100_tutor.js";
 import { initAcpDrawer } from "./acp_drawer.js";
 import { highlightCode } from "./highlighter.js";
+import { fmtRichText } from "./math_render.js";
 import {
   escapeHtml,
   isSafeUrl,
@@ -418,6 +419,7 @@ function renderHome(root) {
     nodes,
     onOpenChapter: (chapId) => actions.openChapter(chapId),
     onOpenNote: (noteId) => actions.openNote(noteId),
+    onOpenLab: (labId) => actions.openLab(labId),
   });
   mountHomeReveals(root);
 
@@ -542,7 +544,7 @@ function renderMetroNodesHtml(allChapNodes) {
                     <span class="lr-code mono">${escapeHtml(n.code)}</span>
                     <h3 class="lr-title"><span class="lr-inline-prefix mono"><span class="lr-dot ${escapeHtml(n.status)}" aria-hidden="true"></span>${escapeHtml(n.code)}</span>${escapeHtml(cleanTitle)}</h3>
                   </div>
-                  ${oneLine ? `<p class="lr-summary">${escapeHtml(oneLine)}</p>` : ""}
+                  ${oneLine ? `<p class="lr-summary">${fmtRichText(oneLine)}</p>` : ""}
                 </div>
                 <div class="lr-right">
                   <div class="lr-signals mono">

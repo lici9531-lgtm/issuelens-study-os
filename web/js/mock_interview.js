@@ -10,6 +10,7 @@
  */
 
 import { highlightCode } from "./highlighter.js";
+import { fmtRichText } from "./math_render.js";
 import { buildAntigravityMockGradePrompt } from "./quick_capture.js";
 
 let activeTimerId = null;
@@ -49,18 +50,6 @@ function escapeHtml(s) {
     .replaceAll(">", "&gt;")
     .replaceAll('"', "&quot;")
     .replaceAll("'", "&#39;");
-}
-
-function fmtRichText(s) {
-  const codeSpans = [];
-  let out = escapeHtml(s || "").replace(/`([^`]+)`/g, (_, code) => {
-    const token = `\u0000CODE${codeSpans.length}\u0000`;
-    codeSpans.push(`<code>${code}</code>`);
-    return token;
-  });
-  out = out.replace(/\*\*([\s\S]+?)\*\*/g, "<strong>$1</strong>");
-  out = out.replace(/\u0000CODE(\d+)\u0000/g, (_, idx) => codeSpans[Number(idx)] || "");
-  return out;
 }
 
 function renderParagraphs(text) {

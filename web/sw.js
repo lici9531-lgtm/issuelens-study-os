@@ -4,7 +4,7 @@
  * - NEVER caches authenticated /api/* or private /assets/imported/* / /assets/pdf_figs/* / /assets/studio_figs/* responses
  */
 
-const CACHE_NAME = "issuelens-shell-v9";
+const CACHE_NAME = "issuelens-shell-v10";
 const SHELL_ASSETS = [
   "/",
   "/index.html",
@@ -12,6 +12,7 @@ const SHELL_ASSETS = [
   "/css/editorial.css",
   "/js/app.js",
   "/js/utils.js",
+  "/js/math_render.js",
   "/js/glossary.js",
   "/js/note_view.js",
   "/js/quick_capture.js",
@@ -70,7 +71,15 @@ self.addEventListener("fetch", (event) => {
           }
           return resp;
         })
-        .catch(() => cached);
+        .catch(
+          () =>
+            cached ||
+            new Response("Offline", {
+              status: 503,
+              statusText: "Service Unavailable",
+              headers: { "Content-Type": "text/plain; charset=utf-8" },
+            })
+        );
       return cached || networkFetch;
     })
   );
