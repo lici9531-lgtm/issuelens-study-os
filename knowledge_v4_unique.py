@@ -463,8 +463,8 @@ LIMIT 5;""",
     "kp-4.1.5": {
         "storyIntro": "缓存三兄弟（穿透、击穿、雪崩）几乎是后端一面必考题：穿透是查根本不存在的 ID 打穿 DB（布隆过滤器 + 缓存空对象）；击穿是单个热点 Key 过期的瞬间万人砸库（互斥锁重建 / 逻辑过期）；雪崩是大批 Key 同秒过期或 Redis 宕机（随机 TTL 抖动 + 降级）。",
         "blindDrill": _drill(
-            "找出下面 Cache-Aside 缓存更新代码里的 2 个线上并发事故隐患：",
-            "这段代码在高并发读+更新下既容易出现缓存穿透，又可能把旧数据永久留在缓存里！",
+            "找出下面 Cache-Aside 缓存查询代码里的 2 个线上高并发隐患：",
+            "这段代码在恶意随机 ID 探测和批量预热场景下，既容易触发缓存穿透，又可能引发缓存雪崩！",
             """async def get_issue_cached(redis, db, issue_id: int):
     val = await redis.get(f"issue:{issue_id}")
     if val:
@@ -487,8 +487,8 @@ async def embed_issue(text: str):
     resp = requests.post("https://api.llm/embed", json={"input": text}, timeout=10)
     vec = heavy_cpu_normalize(resp.json()["data"])
     return {"dim": len(vec)}""",
-            "注意 `async def` 里混用了哪个同步 HTTP 库？以及 `heavy_cpu_normalize` 会卡住谁？",
-            "① 在 `async def` 中调用同步 `requests.post` 会直接阻塞主事件循环线程，必须换成 `await httpx_client.post(...)`；② 若有重 CPU 计算（如本地模型推理/大正则），必须丢进 `await asyncio.to_thread(...)` 或独立进程/ARQ Worker，绝不堵死 Event Loop！",
+            "注意 `async def` 里混用了哪个同步 HTTP 库？以及纯 Python 重 CPU 计算放到线程里受什么限制？",
+            "① 在 `async def` 中调用同步 `requests.post` 会直接阻塞主事件循环线程，必须换成 `await httpx_client.post(...)`；② 对于重 CPU 计算：若底层是会释放 GIL 的 C/NumPy 扩展可放进 `await asyncio.to_thread(...)`，若是**纯 Python 重 CPU 计算（如超大正则/循环）受 GIL 限制放线程池仍会争抢主线程**，必须交给 `ProcessPoolExecutor` 或独立 ARQ Worker 进程！",
         ),
     },
     "kp-4.2.3": {
@@ -625,13 +625,13 @@ def get_tenant_cfg(fts_override: float):
         "storyIntro": "哪怕你在 Prompt 里写满 10 个感叹号要求“只输出纯 JSON”，LLM 依然经常包一层 ```` ```json ... ``` ```` 或者漏字段。生产级结构化输出必须用 **Pydantic v2 严格解析 + 捕获 `ValidationError` 后携带精确错误反馈做最多 1 次自修复重试**。",
         "blindDrill": _drill(
             "找出下面 LLM 结构化输出解析代码在线上高频崩溃的 2 个隐患：",
-            "LLM 返回合法 JSON 但包了 Markdown 代码块，或者缺字段时，这段代码直接 500 崩溃且无界重试！",
+            "LLM 返回合法 JSON 但包了 Markdown 代码块，或者字段类型漂移时，这段代码直接 500 崩溃且没有任何定向自纠重试！",
             """async def parse_triage(prompt: str):
     raw = await llm.complete(prompt)
     data = json.loads(raw)
     return TriageResult(**data)""",
             "如果 `raw` 是 ```` ```json\\n{...}\\n``` ```` 或 `confidence` 字段是字符串 `'high'` 而不是浮点数，会发生什么？",
-            "① 未先剥离 Markdown 代码围栏且未开启模型 `response_format={'type':'json_object'}` / Structured Outputs；② 未用 `try ... except (json.JSONDecodeError, ValidationError) as e` 捕获错误并把 `str(e)` 喂回给 LLM 做**至多 1 次定向修复**（仍失败则安全降级 `needs_human`）。",
+            "① 未开启模型 `response_format={'type':'json_object'}` / Structured Outputs 且未剥离 Markdown 代码围栏，更推荐直接用 `TriageResult.model_validate_json(cleaned)` 统一拦截 JSON 语法与类型错误；② 未用 `try ... except (json.JSONDecodeError, ValidationError) as e` 捕获错误并把 `e.errors()` 喂回给 LLM 做**至多 1 次定向修复**（仍失败则安全降级 `NEEDS_HUMAN_REVIEW` + `mode=hybrid_rules`）。",
         ),
     },
     "kp-6.2.1": {
@@ -640,11 +640,11 @@ def get_tenant_cfg(fts_override: float):
             "找出下面 Citation Gate 门禁校验代码被 LLM 幻觉绕过的 2 个致命漏洞：",
             "模型编造了一个候选集里根本没有的 Issue 编号，或者把当前新帖自己标成了重复原帖，门禁居然放行了！",
             """def verify_citation(result: TriageResult, candidate_ids: list[int]) -> bool:
-    if result.verdict == "duplicate":
+    if result.decision == "DUPLICATE":
         return result.duplicate_issue_number is not None
     return True""",
             "这里只校验了 `is not None`，有没有检查编号真正在 `candidate_ids` 里？有没有防自引用？",
-            "① 未校验 `result.duplicate_issue_number in set(candidate_ids)`，模型凭空编造任何正整数都能绕过门禁；② 未拦截**自引用**（`dup_num != query_issue_number`）且未校验 `evidence_quotes` 可在真实候选文本中溯源，不通过必须立刻降级为 `needs_human`！",
+            "① 未校验 `result.duplicate_issue_number in set(candidate_ids)`，模型凭空编造任何正整数都能绕过门禁；② 未拦截**自引用**（`dup_num != query_issue_number`），且后续还需在 6.2.2 叠加引文证据溯源——任一不通过必须记录 `CITATION_VERIFY_FAILED` 并降级 `NEEDS_HUMAN_REVIEW`（附带 `mode=hybrid_rules` 候选）！",
         ),
     },
     "kp-6.4.2": {
@@ -839,14 +839,14 @@ async def rate_limit_mw(request: Request, call_next):
         ),
     },
     "kp-10.2.2": {
-        "storyIntro": "面试官问“线上接口突然变慢/OOM 怎么排障”，别只说“看日志”——甩出一套结构化四板斧：**`docker stats` 看 CPU/内存水位 → `docker compose logs -f --tail=200` 按 `trace_id` 查报错 → `ss -tulpn` / `lsof` 查端口连接 → `pg_stat_activity` + `EXPLAIN (ANALYZE, BUFFERS)` 抓慢 SQL**。",
+        "storyIntro": "面试官问“线上接口突然变慢/OOM/磁盘爆满怎么排障”，别只说“看日志”——甩出一套结构化四板斧：**`docker stats` / `free -h` 看 CPU 与内存水位 → `docker compose logs -f --tail=200 --since=15m` 按 `trace_id` 查报错 → `df -h` / `df -i` / `lsof | grep deleted` 查磁盘与句柄 → `ss -tulpn` 查端口连接**。",
         "blindDrill": _drill(
-            "找出下面线上排查慢查询与日志命令中会「把线上日志刷爆 / 错失真实耗时」的 2 个问题：",
-            "直接用不带 `ANALYZE` 的 `EXPLAIN` 和不带 `--tail` 的 `docker logs` 排障踩了两个经典坑。",
+            "找出下面线上紧急排障与清日志命令中会「刷爆终端 / 删完文件磁盘空间却 1 字节不释放」的 2 个经典坑：",
+            "容器跑了一个月且磁盘报警 99%，运维同学敲完下面两条命令，终端卡死且 `df -h` 依然显示 99%！",
             """docker compose logs -f api
-psql -c "EXPLAIN SELECT * FROM issues WHERE repo='pydantic/pydantic';" """,
-            "`docker logs -f` 跑了一个月的容器会吐出多少万行历史？`EXPLAIN` 不加 `ANALYZE, BUFFERS` 看到的是预估还是真实执行？",
-            "① 线上长跑容器执行 `docker compose logs -f` 必须加 `--tail=200 --since=15m`，否则瞬间刷屏几百万行卡死终端；② 纯 `EXPLAIN` 只给优化器预估成本，真实排障必须加 `EXPLAIN (ANALYZE, BUFFERS)`（注意对写 SQL 务必包在 `BEGIN; ... ROLLBACK;` 里防误改线上数据！）。",
+rm -f /var/log/issuelens/app.log""",
+            "`docker compose logs -f` 不带参数会拉取多少历史日志？正在被进程写入的日志文件直接 `rm -f` 为什么不会立刻释放磁盘空间？",
+            "① 线上长跑容器执行 `docker compose logs -f` 必须加 `--tail=200 --since=15m`，否则瞬间倾泻数百万行历史日志卡死终端与 SSH；② 进程仍持有已删除文件的句柄（`lsof | grep deleted` 可见），直接 `rm -f` 只是移除目录项，空间不会立刻释放！正确应急方式是用 **`truncate -s 0 /var/log/issuelens/app.log`** 原地清空，长期则配 `logrotate` + 信号重开句柄或容器 `stdout` JSON-file `max-size` 轮转。",
             lang="bash",
         ),
     },
@@ -1029,12 +1029,12 @@ ORDER BY s DESC LIMIT 20;""",
     },
     "kp-4.1.3": {
         "blindDrill": _drill(
-            "找出下面 Redis 内存配置在线上写满 256MB 后导致「核心幂等锁写入全部失败」的配置陷阱：",
-            "缓存占满 Redis 内存后，不仅新缓存写不进去，连带 ARQ 队列和分布式锁全报 `OOM command not allowed`！",
+            "找出下面「缓存与 ARQ 队列/分布式锁混用同一 Redis 实例」时的配置两难陷阱：",
+            "缓存占满 256MB Redis 内存后，不仅新缓存写不进去，连带 ARQ 队列和分布式锁全报 `OOM command not allowed`！",
             """maxmemory 256mb
 maxmemory-policy noeviction""",
-            "`noeviction` 满了会淘汰旧缓存还是直接拒绝一切写命令？如果队列和缓存混用同一实例用 `allkeys-lru` 又会怎样？",
-            "① `noeviction` 满内存后拒绝所有写命令，直接瘫痪业务；② 若用 `volatile-lru`（只淘汰带 TTL 的缓存键，保护无 TTL 的关键数据），**更佳工程实践是缓存与任务队列/锁隔离或用独立 DB/实例**，避免缓存挤爆把正在跑的 ARQ 任务淘汰掉。",
+            "`noeviction` 满了会淘汰旧缓存还是直接拒绝一切写命令？如果直接改成 `allkeys-lru` 会对同实例里的 ARQ 队列和锁造成什么灾难？换 `SELECT 1` 独立 DB 能隔离吗？",
+            "① 混用同一实例时，配 `noeviction` 满内存后拒绝一切写命令直接瘫痪业务，而配 `allkeys-lru` 又可能把正在排队的 ARQ 任务或分布式锁静默驱逐；② **注意 `maxmemory-policy` 是整个 Redis 实例全局生效，切 `SELECT 1` 独立 DB 根本无法隔离！** 临时止血可用 `volatile-lru`（仅淘汰带 TTL 的缓存），根治方案是**拆分独立 Redis 实例**：缓存实例配 `allkeys-lfu/lru`，队列与锁实例必须配 `noeviction`！",
             lang="bash",
         ),
     },

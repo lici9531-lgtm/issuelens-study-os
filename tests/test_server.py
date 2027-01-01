@@ -624,6 +624,63 @@ class CatalogTeachTestAlignmentTest(unittest.TestCase):
             ):
                 self.assertIsNone(cloud_store.load_firestore_state(force_refresh=True))
 
+    def test_deep_content_audit_regressions(self) -> None:
+        import re
+
+        payload = server.build_bootstrap_payload()
+        by_code = {n["code"]: n for n in payload["nodes"]}
+        self.assertGreaterEqual(len(by_code), 158)
+
+        # 1. Flagship 2.3.6 & 3.4.3 / 3.4.4 must keep PG 16 primary + MySQL InnoDB dual-track
+        blob_236 = json.dumps(by_code["2.3.6"], ensure_ascii=False)
+        for kw in (
+            "Shared Buffers", "WAL Buffer", "pg_wal", "LSN", "Checkpoint",
+            "FPW", "Doublewrite", "Autovacuum", "synchronous_commit", "wal_level",
+            "Redo Log", "Undo Log", "Binlog", "2PC",
+        ):
+            self.assertIn(kw, blob_236, f"2.3.6 missing dual-track keyword: {kw}")
+
+        blob_343 = json.dumps(by_code["3.4.3"], ensure_ascii=False)
+        for kw in ("Write Skew", "SSI", "SIRead", "Next-Key Lock", "binlog_format"):
+            self.assertIn(kw, blob_343, f"3.4.3 missing dual-track keyword: {kw}")
+
+        blob_344 = json.dumps(by_code["3.4.4"], ensure_ascii=False)
+        for kw in ("EXPLAIN (ANALYZE, BUFFERS)", "Heap Fetches", "VACUUM ANALYZE", "Keyset"):
+            self.assertIn(kw, blob_344, f"3.4.4 missing dual-track keyword: {kw}")
+
+        # 2. Zero stale degraded_rrf anywhere; zero stale Cloud Run in IssueLens Ch8 network nodes
+        for code, node in by_code.items():
+            blob = json.dumps(node, ensure_ascii=False)
+            self.assertNotIn("degraded_rrf", blob, f"Stale degraded_rrf found in {code}")
+            if code in {"8.3.2", "8.3.3", "8.3.4", "8.3.5"}:
+                self.assertNotIn("Cloud Run", blob, f"Stale Cloud Run reference found in {code}")
+
+        # 3. 5.2.3 Tool Calling loop must append assistant message before role='tool'
+        self.assertIn("messages.append(msg)", by_code["5.2.3"]["rich"].get("codeExample", ""))
+
+        # 4. 4.2.3 state machine must use unified 'verifying' + 'lease_expires_at' (no 'validating' drift)
+        blob_423 = json.dumps(by_code["4.2.3"], ensure_ascii=False)
+        self.assertNotIn("validating", blob_423)
+        self.assertIn("verifying", blob_423)
+        self.assertIn("lease_expires_at", blob_423)
+
+        # 5. Expanded glossary must cover critical PG/AI/Ops audit terms with zero duplicate keys
+        src = (server.WEB_DIR / "js" / "glossary.js").read_text(encoding="utf-8")
+        raw_keys = [
+            k.lower()
+            for block in re.findall(r"keys:\s*\[([^\]]+)\]", src)
+            for k in re.findall(r'"([^"]+)"', block)
+        ]
+        self.assertEqual(len(raw_keys), len(set(raw_keys)), "Duplicate keys found in glossary.js")
+        key_set = set(raw_keys)
+        for term in (
+            "fpw", "doublewrite buffer", "visibility map", "write skew", "ssi",
+            "shared buffers", "autovacuum", "synchronous_commit", "wal_level",
+            "page lsn", "asyncpg", "nli", "sft", "cors", "docker-user",
+            "flush_interval", "hybrid_rules",
+        ):
+            self.assertIn(term, key_set, f"glossary.js missing audited term: {term}")
+
 
 if __name__ == "__main__":
     unittest.main()

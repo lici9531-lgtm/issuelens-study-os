@@ -44,7 +44,7 @@ V12_W1_W3_NOTES: dict[str, dict[str, Any]] = {
                 "bullets": [
                     "**`pyproject.toml`（声明文件）**：遵循 PEP 621 标准，只记录项目真正直接依赖的包与版本区间（如 `fastapi>=0.115,<1.0`），并区分 `[project.dependencies]` 与 **`dependency-groups`（开发依赖如 `pytest`/`ruff`）**，清晰干净。",
                     "**`uv.lock`（跨平台锁文件）**：由 **`PubGrub` 依赖求解器**生成，精确锁死所有直接依赖和**传递依赖**的具体版本号、平台 Wheel 列表及 **SHA256 哈希**（防供应链篡改），支持 macOS/Linux/Windows 通用锁定。",
-                    "**`uv` 为什么快 10–100 倍**：底层用 **Rust 并行解析与下载**，配合**全局缓存硬链接（Hardlink / Copy-on-Write）**——本机装过的包存进全局缓存，新建 10 个项目 `.venv` 几乎零拷贝、零额外磁盘占用。",
+                    "**`uv` 为什么快 10–100 倍**：底层用 **Rust 并行解析与下载**，配合**全局缓存硬链接（Hardlink / Copy-on-Write，简称 `CoW`）**——本机装过的包存进全局缓存，新建 10 个项目 `.venv` 几乎零拷贝、零额外磁盘占用。",
                     "**`uv sync --frozen` 与 `uv run`**：`uv sync --frozen` 严格按 `uv.lock` 还原环境且拒绝修改锁文件；`uv run pytest` 自动在项目 `.venv` 中执行命令，不再忘记手动 `source .venv/bin/activate`。",
                 ],
             },
@@ -254,8 +254,8 @@ V12_W1_W3_NOTES: dict[str, dict[str, Any]] = {
                 "body": "Pydantic v2 把核心校验引擎全部用 Rust 重写为 **`pydantic-core`**，配合声明式 `Field` 兼顾了高性能与自文档化：",
                 "bullets": [
                     "**`Field` 声明式边界约束**：数值用 `gt/ge/lt/le`（如 `top_k: int = Field(default=5, ge=1, le=20)`），字符串用 `min_length/max_length` 和正则 **`pattern`**，列表用 `max_length` 防超大 Payload 攻击；`description` 与 `examples` 还会自动渲染进 FastAPI Swagger 文档。",
-                    "**`default_factory` 隔离可变默认值**：列表或字典字段必须写 `Field(default_factory=list)`，确保每次创建实例都会调用工厂函数生成全新对象，而不是共享引用。",
-                    "**`Annotated` 复用约束别名**：比如把 `NonEmptyStr = Annotated[str, Field(min_length=1, max_length=500)]` 抽成公共类型，在十几个 DTO 里直接复用，彻底告别复制粘贴 `Field(...)`。",
+                    "**`default_factory` 隔离可变与动态默认值**：列表或字典字段必须写 `Field(default_factory=list)`，确保每次创建实例都会调用工厂函数生成全新对象而非共享引用；它也同样适合动态生成唯一默认值（如 `default_factory=uuid4` 或 `datetime.now`）。",
+                    "**`Annotated` 复用约束别名**：比如把 `NonEmptyStr = Annotated[str, Field(min_length=1, max_length=500)]`、`SemVerStr = Annotated[str, Field(pattern=r'^\\d+\\.\\d+(\\.\\d+)?$')]` 抽成公共类型，在十几个 DTO 里直接复用，彻底告别复制粘贴 `Field(...)`。",
                     "**`ConfigDict` 全局开关**：v2 废弃了旧版 `class Config:`，统一改为 `model_config = ConfigDict(...)`。常用参数包括 **`extra='forbid'`**（默认是 `'ignore'`，开启后多传字段立刻报错防拼写坑）、**`strict=True`**（关闭隐式类型转换，如拒绝把 `'123'` 自动转成 `123`）以及 **`frozen=True`**（生成不可变 DTO）。",
                 ],
             },
@@ -325,7 +325,7 @@ V12_W1_W3_NOTES: dict[str, dict[str, Any]] = {
                 "bullets": [
                     "**`@field_validator(..., mode='before')`**：在 Pydantic 做类型解析**之前**运行（必须加 `@classmethod`），拿到的是原始输入 `Any`。适合做格式预清洗，例如把逗号分隔的字符串 `'ValueError,KeyError'` 拆成 `list[str]`，或剥离版本号前缀 `'v'`。",
                     "**`@field_validator(..., mode='after')`**（默认模式）：在内置类型校验和 `Field` 约束**通过之后**运行，此时入参已经是确定的目标类型（如 `str` 或 `list[str]`），无需反复 `isinstance` 判空，直接写业务校验与归一化，且**必须 `return v`**。",
-                    "**`@model_validator(mode='after')`**：作为普通实例方法（接收 `self`）在所有字段都合法之后运行，是写**跨字段联合校验**（如 `min_score <= max_score`、条件必填字段）的黄金位置，校验完必须 **`return self`**。",
+                    "**`@model_validator(mode='after')`**：作为普通实例方法（接收 `self`）在所有字段都合法之后运行，是写**跨字段联合校验**（如 `min_score <= max_score`、条件必填字段）的黄金位置，校验完必须 **`return self`**（相比在 `@field_validator` 里通过 **`info.data`** 偷读其他字段，它不耦合字段声明顺序，也不会踩前序字段校验失败导致 `info.data` 缺键的坑）。",
                     "**`@model_validator(mode='before')`**：接收整包原始字典 `data: Any`（配合 `@classmethod`），常用于兼容历史老字段名迁移（如把旧键 `issue_text` 映射到新键 `query`）。",
                     "**抛 `ValueError` 自动聚合**：校验不通过时只管 `raise ValueError('具体原因')`，Pydantic 会把多个字段的错误聚合进同一个 **`ValidationError`** 列表，一次性告诉前端所有问题。",
                 ],
@@ -482,6 +482,16 @@ V12_W1_W3_NOTES: dict[str, dict[str, Any]] = {
                 "body": "IssueLens 将 5,800+ 条 `pydantic/pydantic` Issue 存入 `issues` 表（`UNIQUE(repo, github_number)` 护航），规则提取器把版本号、异常类名、堆栈帧写入 1:1 关联的 `issue_signals` 表（高频版本与主异常提为普通列，完整异常列表与堆栈帧存 `JSONB`），每次用户发起分诊写入 `triage_jobs`（`UUID` 主键防前端遍历 ID，完整引用证据与候选分存 `result_json JSONB`），读、写、重算三条链路完全解耦。",
             },
         ],
+        "codeDiff": {
+            "title": "大宽表 + 滥用 JSONB 存高频列 vs 三表解耦 + 强类型高频列 + 外键显式索引",
+            "lang": "sql",
+            "badTitle": "万能大宽表：高频过滤列藏进 JSONB，缺唯一约束与外键索引",
+            "badCode": "-- 反例：把 Issue、特征、分诊日志全揉进一张表 + 万能 JSONB\nCREATE TABLE issues_all (\n    id SERIAL PRIMARY KEY,\n    payload JSONB NOT NULL,      -- repo/status/pydantic_version 全塞里面！\n    triage_result JSONB          -- 同一 Issue 多次分诊直接覆盖丢失历史\n);\n-- 查询被迫解析 JSON 且无列级直方图：WHERE payload->>'status' = 'open'",
+            "badWhy": "缺少 UNIQUE(repo, github_number) 易插重；高频过滤排序列藏在 JSONB 里缺统计信息且类型失控；每次分诊改写原始 Issue 表导致锁竞争且无法保留历史记录。",
+            "goodTitle": "三表职责解耦 + 高频列强类型 + JSONB 扩展 + 外键显式建索引",
+            "goodCode": "CREATE TABLE issues (\n    id BIGSERIAL PRIMARY KEY,\n    repo TEXT NOT NULL, github_number INT NOT NULL, state VARCHAR(16) NOT NULL,\n    labels JSONB NOT NULL DEFAULT '[]'::jsonb,\n    CONSTRAINT uq_issues_repo_num UNIQUE (repo, github_number)\n);\nCREATE TABLE issue_signals (\n    id BIGSERIAL PRIMARY KEY,\n    issue_id BIGINT NOT NULL UNIQUE REFERENCES issues(id) ON DELETE CASCADE,\n    pydantic_version VARCHAR(32), exception_types JSONB NOT NULL DEFAULT '[]'::jsonb\n);\nCREATE TABLE triage_jobs (\n    id UUID PRIMARY KEY, issue_id BIGINT REFERENCES issues(id),\n    status VARCHAR(32) NOT NULL, result_json JSONB, created_at TIMESTAMPTZ DEFAULT NOW()\n);\nCREATE INDEX idx_triage_jobs_issue_id ON triage_jobs (issue_id);  -- PG 外键不自动建索引！",
+            "goodWhy": "按生命周期与读写频次解耦三张表；高频过滤列强类型化利于 B+Tree 与统计信息，扩展属性用 JSONB 保持灵活；显式为外键列补索引防止 JOIN 慢和级联删全表扫。",
+        },
         "interviewTree": [
             {
                 "tier": "一面基础",
@@ -538,7 +548,7 @@ V12_W1_W3_NOTES: dict[str, dict[str, Any]] = {
                 "title": "核心机制：Engine 连接池、Session 工厂与 `Depends` 生命周期",
                 "body": "把 SQLAlchemy 2.0 异步层稳稳接进 FastAPI，核心是分清「全局单例」和「每请求新建」两层边界：",
                 "bullets": [
-                    "**`create_async_engine`（全局唯一连接池）**：整个进程只初始化一次，内部维护 TCP 长连接池。必配 **`pool_size=10`**（常驻连接数）、**`max_overflow=20`**（突发临时扩容上限）、**`pool_pre_ping=True`**（借出连接前轻探活，自动剔除被数据库重启或空闲断开的僵尸连接）以及 `pool_recycle=1800`。",
+                    "**`create_async_engine`（全局唯一连接池）**：整个进程只初始化一次，内部默认由 **`QueuePool`** 维护 TCP 长连接池（最大同时借出上限 = `pool_size + max_overflow`）。必配 **`pool_size=10`**（常驻连接数）、**`max_overflow=20`**（突发临时扩容上限）、**`pool_pre_ping=True`**（借出连接前轻探活，自动剔除被数据库重启或空闲断开的僵尸连接）以及 `pool_recycle=1800`。",
                     "**`async_sessionmaker` + `expire_on_commit=False`**：每次请求从工厂创建一个轻量级 **`AsyncSession`**（它只占极小内存，真正执行 SQL 时才向 Engine 借连接）。**必须设置 `expire_on_commit=False`**——否则 `await session.commit()` 后，SQLAlchemy 会把刚插入的对象标记为过期，你下一行 `return issue.id` 试图重新触发隐式查库，在异步模式下当场炸 **`MissingGreenlet`**！",
                     "**FastAPI `Depends(get_db)`（`yield` 上下文托管）**：写成 `async def get_db(): async with AsyncSessionLocal() as session: try: yield session except Exception: await session.rollback(); raise`。FastAPI 会在请求进入前借出 Session、在路由返回（哪怕抛出异常）后自动执行清理与关闭，**100% 杜绝连接池泄漏**。",
                     "**显式预加载（`selectinload` / `joinedload`）**：异步环境下 ORM 关系访问无法做同步懒加载，需要联表数据时必须在 `select()` 语句上显式声明 `.options(selectinload(Issue.signal))`（一对多/多对多推荐 `selectinload` 避免笛卡尔积膨胀，一对一可用 `joinedload`）。",
@@ -546,13 +556,23 @@ V12_W1_W3_NOTES: dict[str, dict[str, Any]] = {
             },
             {
                 "title": "最容易踩的 2 个坑：跨协程共用一个 `AsyncSession` & 在长耗时 LLM 调用期间一直霸占 DB 连接",
-                "body": "① **把 `AsyncSession` 做成全局变量或丢进 `asyncio.gather()` 并发执行多条 SQL**：单个 `AsyncSession` **不是并发安全的**（底层只绑定一条 DB 连接和一条事务状态机），在同一个 Session 上并发 `gather` 会直接抛 `InvalidRequestError: concurrent operations are not permitted`！并发查库必须每个协程独立领 Session。② **持有事务连接去 `await` 耗时 5 秒的大模型 API**：如果一个路由用 `Depends(get_db)` 开启了事务，查完数据不关闭事务就直接 `await llm_client.chat()` 等 5 秒，**整条数据库连接就会被白白占死 5 秒**，只要 30 个用户同时问 AI，连接池立刻耗尽雪崩！正确做法是查完立刻释放连接，或把长耗时外部调用放在独立短事务之间。",
+                "body": "① **把 `AsyncSession` 做成全局变量或丢进 `asyncio.gather()` 并发执行多条 SQL**：单个 `AsyncSession` **不是并发安全的**（底层只绑定一条 DB 连接和一条事务状态机），在同一个 Session 上并发 `gather` 会直接抛 `InvalidRequestError: concurrent operations are not permitted`！并发查库必须每个协程独立领 Session。② **持有事务连接去 `await` 耗时 5 秒的大模型 API**：如果一个路由用 `Depends(get_db)` 开启了事务，查完数据不关闭事务就直接 `await llm_client.chat()` 等 5 秒，**整条数据库连接就会被白白占死 5 秒**，只要 30 个用户同时问 AI，立刻把 `pool_size + max_overflow` 全部打满并爆 **`QueuePool limit overflow`** 连接池耗尽雪崩！正确做法是查完立刻释放连接，或把长耗时外部调用放在独立短事务之间。",
             },
             {
                 "title": "在 IssueLens 里的真实落地",
                 "body": "IssueLens 在 `db/session.py` 中创建全局 `async_engine`（`postgresql+asyncpg`、`pool_size=10`、`max_overflow=20`、`pool_pre_ping=True`）和 `AsyncSessionLocal(expire_on_commit=False)`，并在 `api/deps.py` 暴露 `Depends(get_db)`；对耗时的 Agent 分诊流程，路由只用极短事务创建一条 `status='pending'` 的任务记录便立刻释放 DB 连接，把 LLM 推理交给后台 Worker 拆成「读数据释放连接 → 调模型 → 写结果释放连接」三段短会话，连接池常年零打满。",
             },
         ],
+        "codeDiff": {
+            "title": "共享 Session / 持锁等 LLM 拖垮连接池 vs Depends(get_db) + 短事务释放连接",
+            "lang": "python",
+            "badTitle": "跨协程共用同一 AsyncSession + 持有 DB 连接等待 5 秒慢 LLM API",
+            "badCode": "@router.post('/triage/{issue_id}')\nasync def triage(issue_id: int, db: AsyncSession = Depends(get_db)):\n    # 坑 1：同一个 AsyncSession 丢进 gather 并发查 -> InvalidRequestError!\n    issue, sig = await asyncio.gather(\n        db.get(Issue, issue_id), db.scalar(select(IssueSignal).where(IssueSignal.issue_id == issue_id))\n    )\n    # 坑 2：事务和 DB 连接还没归还，就干等 5s 慢 LLM -> 30 并发直接 QueuePool limit overflow!\n    summary = await llm_client.analyze(issue.body)\n    issue.summary = summary\n    await db.commit()",
+            "badWhy": "单个 AsyncSession 绑定单条连接非并发安全；长时间持连接等外部慢 I/O 会迅速耗尽 QueuePool(pool_size + max_overflow) 导致全站雪崩。",
+            "goodTitle": "Depends(get_db) 托管 + 预加载短读释放连接后再调外部慢 API",
+            "goodCode": "@router.post('/triage/{issue_id}')\nasync def triage(issue_id: int):\n    # 1. 短会话 + selectinload 一次查完立刻归还连接池\n    async with AsyncSessionLocal() as db:\n        stmt = select(Issue).options(selectinload(Issue.signal)).where(Issue.id == issue_id)\n        issue = (await db.scalars(stmt)).one()\n        body = issue.body\n    # 2. 不占任何 DB 连接执行 5 秒慢 LLM 推理\n    summary = await llm_client.analyze(body)\n    # 3. 另开极短事务写回结果（常规无慢 I/O 路由直接用 db: AsyncSession = Depends(get_db)）\n    async with AsyncSessionLocal() as db:\n        await db.execute(update(Issue).where(Issue.id == issue_id).values(summary=summary))\n        await db.commit()",
+            "goodWhy": "常规接口由 Depends(get_db) 自动回滚并归还连接；含慢 LLM/HTTP 调用的链路拆成「短读释连接 → 慢调用 → 短写」，彻底消除 QueuePool 耗尽与并发冲突。",
+        },
         "interviewTree": [
             {
                 "tier": "一面基础",
@@ -611,7 +631,7 @@ V12_W1_W3_NOTES: dict[str, dict[str, Any]] = {
                 "bullets": [
                     "**冲突目标（Conflict Target）**：`ON CONFLICT (repo, github_number)` 必须精准对应表上已存在的 **`UNIQUE` 约束或唯一索引**（也可以写成 `ON CONFLICT ON CONSTRAINT uq_issues_repo_num`），Postgres 内部通过插入前对索引项加推测锁（Speculative Insertion）保障并发绝对安全。",
                     "**`EXCLUDED` 关键字**：当发生冲突转入 `DO UPDATE` 时，PostgreSQL 提供特殊行引用 **`EXCLUDED`** 表示「本来准备插进去的新值」，而原表名表示「库里已有的旧值」。例如 `SET title = EXCLUDED.title, body = EXCLUDED.body`。",
-                    "**`DO UPDATE ... WHERE` 防无意义重写**：PostgreSQL 采用 MVCC 机制，哪怕把 `title` 更新成一模一样的值，底层也会写出一份新行版本并留下**死元组（Dead Tuple）**造成表膨胀！加上 **`WHERE issues.github_updated_at < EXCLUDED.github_updated_at`** 后，只有新数据确实比旧数据新才真正执行更新，既**防止乱序消息用旧版本覆盖新版本**，又避免无效磁盘写入。",
+                    "**`DO UPDATE ... WHERE` 防无意义重写**：PostgreSQL 采用 MVCC 机制，哪怕把 `title` 更新成一模一样的值，底层也会写出一份新行版本并留下**死元组（Dead Tuple）**，加重索引写放大与后台 **`VACUUM` / `Autovacuum`** 清理回收压力、甚至造成表膨胀！加上 **`WHERE issues.github_updated_at < EXCLUDED.github_updated_at`** 后，只有新数据确实比旧数据新才真正执行更新，既**防止乱序消息用旧版本覆盖新版本**，又避免无效磁盘写入。",
                     "**`DO NOTHING` 与 `RETURNING`**：若只需「插过就跳过」（例如写去重日志）直接用 **`ON CONFLICT DO NOTHING`**；需要拿到受影响行的 `id` 时在末尾追加 **`RETURNING id`**（注意 `DO NOTHING` 跳过的行不会出现在 `RETURNING` 里）。",
                 ],
             },
@@ -683,18 +703,29 @@ V12_W1_W3_NOTES: dict[str, dict[str, Any]] = {
                     "**`env.py` 绑定 `target_metadata`**：在 `alembic/env.py` 中导入所有 ORM 模型模块并将 `target_metadata = Base.metadata`，同时支持从 `pydantic-settings` 动态读取 `DATABASE_URL`（异步项目可用 `alembic init -t async` 模板或同步驱动执行迁移）。",
                     "**`alembic revision --autogenerate -m 'msg'`**：连接当前开发库读取实际表结构，与 `Base.metadata` 逐表逐列对比，生成一个包含 **`revision`**（本版哈希）、**`down_revision`**（父版哈希）、**`upgrade()`** 和 **`downgrade()`** 的 Python 迁移文件。",
                     "**`alembic upgrade head` & `downgrade -1`**：执行 `upgrade head` 时，Alembic 读取库里 **`alembic_version`** 表记录的当前版本号，沿链表顺序把尚未跑过的 `upgrade()` 全部跑完并推进版本号（PostgreSQL 支持 **Transactional DDL**，单个迁移脚本内出错会自动整批回滚！）。",
-                    "**多人协作双头冲突合并（`alembic merge heads`）**：如果同事 A 和 B 在各自 Git 分支同时建了迁移，合入主干后会出现两个 `head`，执行 `alembic upgrade head` 会拒绝执行；此时用 **`alembic merge heads`** 生成合并节点或手动修正 `down_revision` 串联成单链即可。",
+                    "**多人协作双头冲突合并（`alembic merge heads`）**：如果同事 A 和 B 在各自 Git 分支同时建了迁移，合入主干后会出现两个 `head`，执行 `alembic upgrade head` 会拒绝执行；此时用 **`alembic merge heads`** 生成合并节点或手动修正 `down_revision` 串联成单链即可；如果是把已有表接管进 Alembic，则用 **`alembic stamp head`** 只打版本戳不重复建表。",
+                    "**`server_default` vs Python 侧 `default`（存量表加非空列铁律）**：SQLAlchemy 的 Python 侧 `default='unknown'` 只对 ORM 新插对象生效、不会写入数据库 DDL，给已有存量行的表直接加 `nullable=False` 且缺 **`server_default`** 会当场报错失败！正确写法是加数据库级常量 **`server_default=sa.text(\"'unknown'\")`**——PostgreSQL 11+ 对常量 `server_default` 只更新系统目录元数据，**$O(1)$ 毫秒级瞬间加列、不重写整表也不长时间锁表**（若为易变函数或非默认回填，则需先 `nullable=True` 再分批回填）。",
                 ],
             },
             {
-                "title": "最容易踩的 2 个坑：无脑信任 `--autogenerate` 导致删列丢数据 & 大表直接锁表建索引",
-                "body": "① **把列改名被 `--autogenerate` 生成成「先删旧列再加新列」**：Alembic 看不懂你是「把 `body_text` 重命名为 `body`」，它只会生成 `op.drop_column('issues', 'body_text')` + `op.add_column('issues', 'body')`——一跑 `upgrade head`，**线上全表历史正文瞬间清零**！必须人工审查脚本并改成 `op.alter_column(..., new_column_name=...)`。② **大表在事务内直接 `CREATE INDEX` 锁写流量**：普通建索引会持锁阻塞线上写入，生产大表建索引应在迁移脚本里用 **`with op.get_context().autocommit_block():`** 配合 PostgreSQL **`CREATE INDEX CONCURRENTLY`** 实现在线不锁写。",
+                "title": "最容易踩的 3 个坑：盲信 `--autogenerate` 删列丢数据、混用 `default` 与 `server_default` & 大表锁表建索引",
+                "body": "① **把列改名被 `--autogenerate` 生成成「先删旧列再加新列」**：Alembic 看不懂你是「把 `body_text` 重命名为 `body`」，它只会生成 `op.drop_column('issues', 'body_text')` + `op.add_column('issues', 'body')`——一跑 `upgrade head`，**线上全表历史正文瞬间清零**！必须人工审查脚本并改成 `op.alter_column(..., new_column_name=...)`。② **存量表加 `nullable=False` 却忘了写 `server_default` 或留空 `downgrade()`**：只写 Python 侧 `default` 会导致迁移在存量表直接 `NotNullViolation` 失败；必须用常量 `server_default=sa.text(...)`（PG 11+ $O(1)$ 元数据秒级完成），且写明 `downgrade()` 保障随时回滚。③ **大表在事务内直接 `CREATE INDEX` 锁写流量**：普通建索引会持锁阻塞线上写入，生产大表建索引应在迁移脚本里用 **`with op.get_context().autocommit_block():`** 配合 PostgreSQL **`CREATE INDEX CONCURRENTLY`** 实现在线不锁写。",
             },
             {
                 "title": "在 IssueLens 里的真实落地",
                 "body": "IssueLens 严禁在应用启动时调 `create_all()`，所有结构演进——包括启用 `CREATE EXTENSION IF NOT EXISTS vector / pg_trgm`、创建 `issues / issue_signals / triage_jobs` 三张主表、添加 GIN 全文与 `pg_trgm` 索引——全部沉淀为带清晰编号的 Alembic 迁移脚本。CI 测试启动空库后自动执行 `alembic upgrade head` 验证端到端可重建，生产部署前先跑迁移再滚发新版本容器。",
             },
         ],
+        "codeDiff": {
+            "title": "create_all / 盲跑 autogenerate 丢数据 vs 审查改名 + autocommit_block 无锁索引 + stamp head",
+            "lang": "python",
+            "badTitle": "生产用 create_all() + 盲信 --autogenerate 误删列 + 事务内直接建索引锁写",
+            "badCode": "# 反例 1：生产启动调 create_all() -> 对已存在表加列/改索引完全失效！\nBase.metadata.create_all(engine)\n\n# 反例 2：盲跑 --autogenerate 生成的改名 & 建索引脚本，直接清空历史数据并锁写表！\ndef upgrade():\n    op.drop_column('issues', 'body_text')            # 灾难：历史正文全删光！\n    op.add_column('issues', sa.Column('body', sa.Text(), nullable=False))\n    op.create_index('idx_issues_state', 'issues', ['state'])  # 大表持锁阻塞线上写入！",
+            "badWhy": "create_all() 无法演进存量表；盲信 autogenerate 会把列重命名做成 DROP+ADD 瞬间丢数据，存量加非空列缺 server_default 直接报错，普通建索引还会锁写流量。",
+            "goodTitle": "人工审查改名 + PG11+ server_default + autocommit_block CONCURRENTLY + stamp head",
+            "goodCode": "# 接管存量库先打版本戳：uv run alembic stamp head\ndef upgrade():\n    # 1. 人工审查把 DROP+ADD 改为安全重命名\n    op.alter_column('issues', 'body_text', new_column_name='body')\n    # 2. 存量表加非空列用常量 server_default（PG 11+ O(1) 仅改元数据，不重写整表）\n    op.add_column('issues', sa.Column('source', sa.String(32), nullable=False, server_default=sa.text(\"'github'\")))\n    # 3. 跳出事务块在线无锁建索引\n    with op.get_context().autocommit_block():\n        op.execute('CREATE INDEX CONCURRENTLY IF NOT EXISTS idx_issues_state ON issues (state)')",
+            "goodWhy": "人工 Review 守住零丢数据底线，常量 server_default 毫秒级安全加非空列，autocommit_block 配合 CONCURRENTLY 实现大表在线无锁建索引。",
+        },
         "interviewTree": [
             {
                 "tier": "一面基础",
@@ -891,8 +922,8 @@ V12_W1_W3_NOTES: dict[str, dict[str, Any]] = {
                 "body": "把下面四条机制吃透，90% 的慢 SQL 调优一眼就能看穿：",
                 "bullets": [
                     "**联合索引最左前缀原则**：索引 `(a, b, c)` 本质只建了一棵 B+Tree，排序规则是先比 `a`、相等比 `b`、再相等比 `c`。因此 `a` 全局有序，`b` 只在 `a` 确定时局部有序。查询条件写 `WHERE b=2 AND a=1` 完全命中（查询优化器会自动重排 `AND` 顺序）；但一旦写 **`WHERE a=1 AND b > 10 AND c=3`**，`b > 10` 范围内 `c` 是乱序的，索引定位到 `b` 就截止（不过数据库可通过索引下推/过滤减少回表）。",
-                    "**回表与覆盖索引（Covering Index）**：通过普通索引查到目标行指针（PG 的 `ctid` 或 InnoDB 的主键）后，再跳回主表/堆表读取 `SELECT` 需要的其他列，这个额外随机 I/O 叫**回表**。如果把 `SELECT` 和 `WHERE` 用到的全部列都放进索引（或在 PostgreSQL 中用 **`CREATE INDEX ... ON issues(repo, state) INCLUDE (title, github_number)`** 将展示列附在叶子上），查询就能走 **`Index Only Scan`（覆盖索引）**，实现零回表！（注：PG 需借助 Visibility Map 确认页全可见才能完全跳过堆表）。",
-                    "**常见索引失效 6 大场景**：① **索引列参与函数/运算**（如 `WHERE LOWER(email) = 'a@b.com'`、`WHERE LOWER(repo) = 'pydantic'`、`WHERE id + 1 = 10`）——应改为把运算挪到等号右边，或建**表达式索引** `ON users(LOWER(email))`；② **隐式类型转换**（如给 `VARCHAR` 列传数字 `WHERE code = 123`）；③ **左模糊 `LIKE '%error%'`**（前导 `%` 无法按前缀定位，`LIKE 'prefix%'` 则可以走索引）；④ **`OR` 连接了未建索引的列**；⑤ **跳过联合索引最左列**；⑥ **过滤性极差（低选择性）**，比如 `state='closed'` 占了全表 85% 的行，优化器评估成本后直接弃用索引改全表扫描。",
+                    "**回表与覆盖索引（Covering Index）**：通过普通索引查到目标行指针后再跳回数据页取 `SELECT` 所需其他列，这个额外随机 I/O 叫**回表**——MySQL InnoDB 是**聚簇索引**（二级索引叶子存主键，回表需再走一次主键 B+Tree），而 PostgreSQL 是**堆表（Heap Table）**（索引叶子直接存物理地址 `ctid`，一次随机跳堆表取整行）。如果把查询所需全部列放进索引（或在 PostgreSQL 中用 **`CREATE INDEX ... ON issues(repo, state) INCLUDE (title, github_number)`** 将展示列附在叶子上），就能走 **`Index Only Scan`（覆盖索引）**免去回表。需要注意 PostgreSQL 堆表的一个关键细节：PG 的 B+Tree 索引里**不存事务可见性信息（`xmin/xmax`）**，因此执行 `Index Only Scan` 时必须先查一张极小的 **Visibility Map（VM，可见性位图）**；如果对应堆页已被 **`VACUUM` / `Autovacuum`** 标记为「全页对所有事务可见（all-visible）」，就能实现 **`Heap Fetches: 0`** 彻底跳过堆表；否则仍需回堆表校验 MVCC 可见性！",
+                    "**常见索引失效 6 大场景**：① **索引列参与函数/运算**（如 `WHERE LOWER(email) = 'a@b.com'`、`WHERE created_at + INTERVAL '7 day' < NOW()`、`WHERE id + 1 = 10`）——应把运算挪到常量侧（改为 `WHERE created_at < NOW() - INTERVAL '7 day'`），或建**表达式索引** `ON users(LOWER(email))`；② **隐式类型转换**（如给 `VARCHAR` 列传数字 `WHERE code = 123`）；③ **左模糊 `LIKE '%error%'`**（前导 `%` 无法按前缀定位，`LIKE 'prefix%'` 则可以走索引）；④ **`OR` 连接了未建索引的列**；⑤ **跳过联合索引最左列**；⑥ **过滤性极差（低选择性）**，比如 `state='closed'` 占了全表 85% 的行，优化器评估成本后直接弃用索引改全表扫描。",
                     "**联合索引建列黄金法则**：**等值条件列（`=` / `IN`）放左、范围条件（`>` / `BETWEEN`）或 `ORDER BY` 排序列放右**，同为等值列时把**区分度（基数/选择性）更高**的放前面，能用 1 个联合索引覆盖 3 种查询就绝不建 3 个冗余单列索引。",
                 ],
             },
@@ -1047,6 +1078,16 @@ V12_W1_W3_NOTES: dict[str, dict[str, Any]] = {
                 "body": "在 IssueLens W02–W03 调优阶段，我们对 `issues` 的列表分页、增量同步查询、全文 GIN 检索和向量检索全部执行了 `EXPLAIN (ANALYZE, BUFFERS)` 留档对比：清晰验证了加复合覆盖索引后从 `Seq Scan (14ms, 310 pages)` 降为 `Index Only Scan (0.18ms, 4 pages)`，也通过对比实测证明了 5.8k 行规模下部分高命中率查询 `Bitmap Heap Scan` 与精确扫的真实开销。",
             },
         ],
+        "codeDiff": {
+            "title": "只看 EXPLAIN / 裸跑 EXPLAIN ANALYZE DELETE vs BEGIN + EXPLAIN (ANALYZE, BUFFERS) + ROLLBACK",
+            "lang": "sql",
+            "badTitle": "裸跑 EXPLAIN 只看估测，或直接 EXPLAIN ANALYZE DELETE 误删线上数据",
+            "badCode": "-- 坑 1：只跑 EXPLAIN，看不到真实耗时、loops 放大与 Buffers 磁盘页读量\nEXPLAIN SELECT id, title FROM issues WHERE repo = 'pydantic' AND state = 'open';\n\n-- 坑 2：直接对写语句跑 EXPLAIN ANALYZE -> 会真实把历史任务全部删光并提交！\nEXPLAIN ANALYZE DELETE FROM triage_jobs WHERE status = 'failed';",
+            "badWhy": "普通 EXPLAIN 依赖可能过期的统计信息估算，无法暴露真实 I/O 与 loops 乘积；对 DELETE/UPDATE 裸跑 EXPLAIN ANALYZE 会真刀真枪修改生产数据。",
+            "goodTitle": "用 EXPLAIN (ANALYZE, BUFFERS) 看真实页读 + 写语句强制套 BEGIN...ROLLBACK",
+            "goodCode": "-- 1. 读诊断：加 (ANALYZE, BUFFERS) 核对 actual time × loops 与 shared hit/read\nEXPLAIN (ANALYZE, BUFFERS)\nSELECT id, title FROM issues WHERE repo = 'pydantic' AND state = 'open' LIMIT 20;\n-- 重点盯：Index Only Scan / Heap Fetches: 0 / Buffers: shared hit=4 read=0 / rows≈actual rows\n\n-- 2. 写诊断安全红线：永远包在事务里，看完真实计划立刻 ROLLBACK！\nBEGIN;\nEXPLAIN (ANALYZE, BUFFERS) DELETE FROM triage_jobs WHERE status = 'failed';\nROLLBACK;",
+            "goodWhy": "BUFFERS 揭示真实的内存命中（shared hit）与磁盘读（shared read）页数，actual time × loops 精准揪出热点节点；BEGIN...ROLLBACK 保证诊断写语句 100% 零副作用。",
+        },
         "interviewTree": [
             {
                 "tier": "一面基础",
@@ -1175,10 +1216,10 @@ V12_W1_W3_NOTES: dict[str, dict[str, Any]] = {
                 "title": "核心机制：倒排索引内部结构与多词检索如何秒级求交？",
                 "body": "无论是 Elasticsearch/Lucene 还是 PostgreSQL GIN，全文检索的底层心脏全部是同一套**倒排索引（Inverted Index）**结构：",
                 "bullets": [
-                    "**① 文本预处理（Analysis Pipeline）**：文档入库前先经过四步规范化——**分词（Tokenization）**切出单词、**小写化**统一大小写、**去停用词（Stopwords）**丢弃 `the`/`a`/`is` 等无区分度高频词、**词干提取（Stemming）**把 `validations`/`validated` 归并为词根 `valid`，确保搜单数也能命中复数和过去式。",
+                    "**① 文本预处理（Analysis Pipeline）**：文档入库前先经过四步规范化——**分词（Tokenization）**切出单词、**小写化**统一大小写、**去停用词（Stopwords）**丢弃 `the`/`a`/`is` 等无区分度高频词、**词干提取（Stemming）**把 `validating`/`validated`/`validations` 归并为同一词根 `valid`，确保搜一种词形也能召回进行时、过去式与复数。",
                     "**② 词典（Term Dictionary）→ 倒排表（Posting List）**：把所有唯一词项按字典序组织成**词典（常用 B-Tree 或 FST 压缩前缀树）**，每个词项指向一条按 `DocID` **严格升序排列**的 **`Posting List`**，里面存着包含该词的文档 ID、词频 `TF` 和出现位置偏移量 `Positions`。",
                     "**③ 多词 `AND` 检索（有序表求交 + 跳表加速）**：搜 `ValidationError AND alias` 时，先在词典 $O(\\log V)$ 查出两条有序 `Posting List`，用**双指针归并求交**——更进一步，给长列表加上**跳表指针（Skip List）**，拿短列表里的 ID 去长列表里大步二分跳跃，几百万文档的交集也能微秒算完！",
-                    "**④ 空间换时间的代价**：倒排索引做到**零正文全量读取、毫秒级召回**，代价是**写入放大（每插一篇文档要拆分更新几十上百个词项的倒排表）**以及额外的索引存储空间，因此高频实时写入场景通常需要缓冲区合并写入。",
+                    "**④ 空间换时间的代价与缓冲合并**：倒排索引做到**零正文全量读取、毫秒级召回**，代价是**写入放大（每插一篇文档要拆分更新几十上百个词项的倒排表）**以及额外的索引存储空间；因此工程引擎普遍用缓冲队列批量合并刷盘——例如 **PostgreSQL GIN 默认开启 `fastupdate`**，先把新写入暂存进 **Pending List（待合并链表）**，攒够批量后再合并刷入主倒排树（Lucene 则通过段合并），大幅缓解写放大。",
                 ],
             },
             {

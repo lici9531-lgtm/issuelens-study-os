@@ -24,7 +24,7 @@ V12_W9_W13_NOTES: dict[str, dict[str, Any]] = {
         ),
         "tinyExample": (
             "3 条核心配置跑通异步测试：\n"
-            "• `pytest.ini` 设 `asyncio_mode = auto`，所有 `async def test_*` 自动挂载事件循环；\n"
+            "• `pyproject.toml` 设 `[tool.pytest.ini_options] asyncio_mode = \"auto\"`，所有 `async def test_*` 自动挂载事件循环；\n"
             "• `AsyncClient(transport=ASGITransport(app=app), base_url='http://test')` 内存直连路由，0 端口冲突；\n"
             "• 单个 Fixture 包裹 `SAVEPOINT` 嵌套事务，用例结束 `rollback()`，100 条集成测试 3 秒跑完且库表零脏数据。"
         ),
@@ -58,6 +58,74 @@ V12_W9_W13_NOTES: dict[str, dict[str, Any]] = {
                 "body": "IssueLens 的 `tests/conftest.py` 通过 `pytest-asyncio` 挂载独立的 `issuelens_test` 数据库，用 `app.dependency_overrides` 接管 `get_db` 和 `get_redis`，并借助 `AsyncClient(transport=ASGITransport(app=app))` 对 `/api/v1/triage` 提交、轮询与历史检索接口做全量集成回归，确保每次重构都能在 5 秒内给出红绿反馈。",
             },
         ],
+        "codeLang": "python",
+        "codeExample": (
+            "# pyproject.toml:\n"
+            "# [tool.pytest.ini_options]\n"
+            "# asyncio_mode = \"auto\"\n"
+            "# asyncio_default_fixture_loop_scope = \"session\"\n\n"
+            "import pytest\n"
+            "from httpx import ASGITransport, AsyncClient\n"
+            "from sqlalchemy import event\n"
+            "from sqlalchemy.ext.asyncio import AsyncSession\n\n"
+            "@pytest.fixture\n"
+            "async def db_session(async_engine):\n"
+            "    async with async_engine.connect() as conn:\n"
+            "        outer_tx = await conn.begin()\n"
+            "        session = AsyncSession(bind=conn, expire_on_commit=False)\n"
+            "        await session.begin_nested()  # 开启 SAVEPOINT\n\n"
+            "        @event.listens_for(session.sync_session, \"after_transaction_end\")\n"
+            "        def restart_savepoint(sess, trans):\n"
+            "            if trans.nested and not trans._parent.nested:\n"
+            "                sess.begin_nested()\n\n"
+            "        try:\n"
+            "            yield session\n"
+            "        finally:\n"
+            "            await session.close()\n"
+            "            await outer_tx.rollback()  # 用例结束零脏数据回滚\n\n"
+            "@pytest.fixture\n"
+            "async def client(db_session):\n"
+            "    app.dependency_overrides[get_db] = lambda: db_session\n"
+            "    async with AsyncClient(\n"
+            "        transport=ASGITransport(app=app), base_url=\"http://test\"\n"
+            "    ) as ac:\n"
+            "        yield ac\n"
+            "    app.dependency_overrides.clear()\n\n"
+            "async def test_create_triage_isolated(client: AsyncClient):\n"
+            "    resp = await client.post(\"/api/v1/triage\", json={\"repo\": \"pydantic/pydantic\", \"title\": \"ValidationError\"})\n"
+            "    assert resp.status_code == 202"
+        ),
+        "codeDiff": {
+            "title": "FastAPI 异步集成测试：同步 TestClient 硬提交串扰 vs AsyncClient(ASGITransport) + SAVEPOINT 回滚隔离",
+            "lang": "python",
+            "badTitle": "❌ 翻车写法：同步 TestClient + 每条手写装饰器 + 硬 commit 污染下条用例",
+            "badCode": (
+                "from fastapi.testclient import TestClient\n"
+                "client = TestClient(app)  # 自建独立 event loop，与 asyncpg 冲突\n\n"
+                "@pytest.mark.asyncio  # 未配 asyncio_mode=\"auto\"，漏写就跳过协程\n"
+                "async def test_submit_issue():\n"
+                "    # 直接写入真实测试库并 commit，下条用例撞唯一键直接失败！\n"
+                "    res = client.post(\"/api/v1/triage\", json={\"issue_number\": 42})\n"
+                "    assert res.status_code == 202"
+            ),
+            "badWhy": "① 同步 `TestClient` 自建事件循环，第二条用例即触发 `Future attached to a different loop`；② 业务内 `commit()` 把测试数据永久落盘，破坏用例独立性。",
+            "goodTitle": "✅ 生产级写法：pyproject.toml asyncio_mode=\"auto\" + ASGITransport + SAVEPOINT 事务回滚",
+            "goodCode": (
+                "# pyproject.toml: asyncio_mode = \"auto\"\n"
+                "@pytest.fixture\n"
+                "async def client(db_session):  # db_session 外层事务 + SAVEPOINT\n"
+                "    app.dependency_overrides[get_db] = lambda: db_session\n"
+                "    async with AsyncClient(\n"
+                "        transport=ASGITransport(app=app), base_url=\"http://test\"\n"
+                "    ) as ac:\n"
+                "        yield ac\n"
+                "    app.dependency_overrides.clear()\n\n"
+                "async def test_submit_issue(client: AsyncClient):\n"
+                "    res = await client.post(\"/api/v1/triage\", json={\"issue_number\": 42})\n"
+                "    assert res.status_code == 202  # 结束外层 rollback，库表零残留"
+            ),
+            "goodWhy": "测试函数、内存 ASGI 客户端与 `asyncpg` 共享同一事件循环；`SAVEPOINT` 吸收业务 `commit()` 并在用例结束统一 `rollback()`，乱序并发跑百条全绿。",
+        },
         "interviewTree": [
             {
                 "tier": "一面基础",
@@ -126,18 +194,46 @@ V12_W9_W13_NOTES: dict[str, dict[str, Any]] = {
                     "**`Protocol` 依赖倒置 + Fake 客户端**：给 `LLMProvider` 和 `GitHubGateway` 定义轻量 `typing.Protocol`，生产注入真客户端，测试通过 `dependency_overrides` 注入内存版 `FakeLLMClient`，重构内部私有方法时测试不会大面积崩塌。",
                     "**`AsyncMock` 与 `side_effect`**：当需要验证多轮 Agent 交互时，给 `AsyncMock(side_effect=[tool_call_resp, final_json_resp])` 排好剧本，并断言 `assert_awaited_once()` 或检查传入参数里是否真的带上了脱敏后的上下文。",
                     "**`respx` 拦截 `httpx` 网络层**：在测试 HTTP 客户端自身的重试、超时和鉴权头时，用 `respx.get('https://api.github.com/...').mock(return_value=Response(429, headers={'Retry-After': '1'}))`，既零外网流量又能真测到 `httpx` 的超时/重试代码路径。",
-                    "**Pydantic 响应模型校验（防契约漂移）**：所有存放在 `tests/fixtures/` 里的 Mock JSON 回包，加载时统一过一遍生产环境用的 **Pydantic Schema**，一旦上游字段升级立刻报警。",
+                    "**Pydantic 响应模型校验 + 低频真实契约冒烟测试（Contract Smoke Test）**：所有存放在 `tests/fixtures/` 里的 Mock JSON 回包，加载时统一过一遍生产环境用的 **Pydantic Schema**；同时在常规离线 CI 之外配一条**低频（每日定时 / 发版前）真实契约冒烟测试（Contract Smoke Test）**，用极低成本真实探测 1 次上游 API 字段结构，第一时间捕获契约漂移。",
                 ],
             },
             {
-                "title": "最容易踩的 2 个坑：Mock 路径写错 & 过度 Mock 测了个寂寞",
-                "body": "① **`patch` 目标路径写错**：Python 的 `mock.patch` 必须打在「**被使用处**」而不是「**被定义处**」！比如 `service/triage.py` 里写了 `from core.llm import call_llm`，你去 `patch('core.llm.call_llm')` 是完全拦截不到的，必须 `patch('service.triage.call_llm')`（或者直接用依赖注入彻底绕开这个坑）。② **过度 Mock 导致测试「假绿」**：如果把被测函数自己的核心逻辑也顺手 Mock 掉了，测试其实只验证了「Mock 返回了我刚塞给它的值」，上线照样出 Bug——**只 Mock 进程外 IO（网络、时钟、随机数），绝不 Mock 被测领域逻辑本身**。",
+                "title": "最容易踩的 3 个坑：`unittest.mock.patch` 路径写错、异步 Mock 陷阱 & 过度 Mock 测了个寂寞",
+                "body": "① **`unittest.mock.patch` 目标路径写错**：Python 的 `unittest.mock.patch` 必须打在「**被使用处**」而不是「**被定义处**」！比如 `service/triage.py` 里写了 `from core.llm import call_llm`，去 `unittest.mock.patch('core.llm.call_llm')` 是完全拦截不到的，必须 `unittest.mock.patch('service.triage.call_llm')`（或者直接用 `Protocol` 依赖注入彻底绕开）。② **异步 Mock 陷阱**：拿普通 `def` 函数或同步 `MagicMock` 去替身一个 `async def` 方法，运行时会直接炸 `TypeError: object ... can't be used in 'await' expression`；而在同步测试里漏写 `await` 或未启用 `pytest-asyncio` / `anyio` 运行器，测试还会悄无声息跳过协程体并报 **`RuntimeWarning: coroutine was never awaited`**（必须使用 **`AsyncMock`** 或 **`Protocol` DI 的 `async def` `FakeLLMClient`**）。③ **过度 Mock 导致测试「假绿」**：**只 Mock 进程外 IO（网络、时钟、随机数），绝不 Mock 被测领域逻辑本身**。",
             },
             {
                 "title": "在 IssueLens 离线零 Token Mock 体系里的落地实践",
                 "body": "IssueLens 将大模型客户端抽象为 `LLMClientProtocol`，测试套件内置 4 份确定性剧本：正常分诊输出、触发两次工具调用、编造幻觉引用 `#999999`、以及抛出 `asyncio.TimeoutError`。同时用 `respx` 拦截 GitHub API 抓取端点，整套测试在无网环境下 1.2 秒跑完，Token 成本严格为 0。",
             },
         ],
+        "codeLang": "python",
+        "codeExample": (
+            "from typing import Any, Protocol\n"
+            "import pytest\n\n"
+            "class LLMClientProtocol(Protocol):\n"
+            "    async def complete(self, messages: list[dict[str, str]]) -> dict[str, Any]: ...\n\n"
+            "class FakeLLMClient:\n"
+            "    \"\"\"确定性离线替身：按剧本顺序返回或抛异常，零 Token 消耗。\"\"\"\n"
+            "    def __init__(self, script: list[dict[str, Any] | Exception]):\n"
+            "        self._script = list(script)\n"
+            "        self.calls: list[list[dict[str, str]]] = []\n\n"
+            "    async def complete(self, messages: list[dict[str, str]]) -> dict[str, Any]:\n"
+            "        self.calls.append(messages)\n"
+            "        nxt = self._script.pop(0)\n"
+            "        if isinstance(nxt, Exception):\n"
+            "            raise nxt\n"
+            "        return nxt\n\n"
+            "async def test_hallucinated_citation_blocked():\n"
+            "    fake_llm = FakeLLMClient([{\"duplicate_of\": 99999, \"reason\": \"guess\"}])\n"
+            "    service = TriageService(llm=fake_llm)  # Protocol 构造注入，无需脆性 patch\n"
+            "    res = await service.run(issue_id=42, allowed_candidates={101, 205})\n"
+            "    assert res.citation_valid is False\n"
+            "    assert len(fake_llm.calls) == 1\n\n"
+            "async def test_llm_timeout_degrades_to_hybrid():\n"
+            "    fake_llm = FakeLLMClient([TimeoutError(\"upstream timeout\")])\n"
+            "    res = await TriageService(llm=fake_llm).run(issue_id=42, allowed_candidates={101})\n"
+            "    assert res.mode == \"hybrid_rules\""
+        ),
         "interviewTree": [
             {
                 "tier": "一面基础",
@@ -282,22 +378,84 @@ V12_W9_W13_NOTES: dict[str, dict[str, Any]] = {
             },
             {
                 "title": "全链路贯通机制：`ContextVar` + 显式透传 + `agent_traces` 落盘",
-                "body": "一条请求横跨 HTTP 进程、异步队列和数据库，必须打通 3 个接力棒：",
+                "body": "一条请求横跨 HTTP 进程、异步队列和数据库，必须打通 4 个关键环节：",
                 "bullets": [
-                    "**第 1 棒（FastAPI 中间件 + `contextvars.ContextVar`）**：请求进入时优先复用上游网关传来的 **`X-Request-ID`**，没有则生成 UUID 作为 `trace_id`，写入 `ContextVar` 并在响应头回传给前端（用户报错截图直接带 ID 找你查）。因为 Python `ContextVar` 天生支持 `asyncio` 协程隔离，1000 个并发请求绝不会串号。",
+                    "**第 1 棒（FastAPI 中间件 + `contextvars.ContextVar` vs `threading.local`）**：请求进入时优先复用上游网关传来的 **`X-Request-ID`**，没有则生成 UUID 作为 `trace_id`，写入 `ContextVar` 并在响应头回传给前端。切记：**全局变量甚至 `threading.local` 在单线程多协程的 `asyncio` 事件循环里都会互相覆写串台**（因为所有并发协程共享同一个 OS 线程！）；只有 Python 标准库 **`contextvars.ContextVar`** 原生按协程任务隔离副本，1000 个并发请求绝不串号。",
                     "**第 2 棒（跨进程队列显式透传）**：很多新手误以为设了 `ContextVar` 就能自动飞到 Worker 里——大错特错！FastAPI 和 ARQ Worker 是不同进程，必须在 `enqueue_job('run_triage', job_id=..., trace_id=current_trace_id)` 里**显式把 `trace_id` 作为任务参数塞进 Redis**，Worker 接到任务第一时间再 `trace_id_var.set(trace_id)`。",
-                    "**第 3 棒（结构化 JSON + `agent_traces` 审计表）**：stdout 统一输出**单行 JSON**（包含 `ts`、`level`、`trace_id`、`service`、`event`、`latency_ms`），同时把 Agent 的每步状态、工具调用、检索候选和降级原因写入 PostgreSQL 的 **`agent_traces`** 表，用同一个 `trace_id` 串联起系统日志与业务决策现场。",
+                    "**第 3 棒（结构化单行 JSON + `agent_traces` 审计表）**：统一输出**单行 JSON**（包含 `ts`、`level`、`trace_id`、`service`、`event`、`latency_ms`），同时把 Agent 的每步状态、工具调用、检索候选和降级原因写入 PostgreSQL 的 **`agent_traces`** 表，用同一个 `trace_id` 串联系统日志与业务决策现场。",
+                    "**第 4 棒（输出性能与磁盘防爆三原则）**：① **长 Prompt / 超大堆栈截断**（如只记前 500 字符摘要，完整载荷按需落 `agent_traces`）防止单条日志刷爆磁盘；② **日志只写 `stdout` 由容器引擎异步采集**，绝不在异步协程里直接用同步文件 Handler 写本地盘（避免同步磁盘 I/O 阻塞整个事件循环）；③ 配合 Docker `json-file` 的 `max-size` / `max-file` 或按天/大小做**日志轮转**。",
                 ],
             },
             {
-                "title": "最容易踩的 2 个坑：敏感信息明文打日志 & `BaseHTTPMiddleware` 丢失上下文",
-                "body": "① **把 API Key / 用户隐私打进日志**：直接把整个 `headers` 或原始 `settings` 序列化进 JSON 日志，等于把 `Authorization` 和数据库密码暴露在日志系统里——必须在日志 Processor 中对 `authorization`、`api_key`、`token` 等字段做**日志脱敏（Redaction）**。② **遗忘重置 `ContextVar` 与跨线程丢值**：在中间件结束时要 **`var.reset(token)`** 防止上下文泄漏；如果内部用了 `asyncio.to_thread` 或线程池，记得通过 **`contextvars.copy_context()`** 复制上下文，否则子线程打出的日志 `trace_id` 会变成 `None`。",
+                "title": "最容易踩的 2 个坑：敏感信息明文打日志 & `BaseHTTPMiddleware` 丢失/泄漏上下文",
+                "body": "① **把 API Key / 用户隐私打进日志**：直接把整个 `headers` 或原始 `settings` 序列化进 JSON 日志，等于把 `Authorization` 和数据库密码暴露在日志系统里——必须在日志 Processor 中对 `authorization`、`api_key`、`token` 等字段做**日志脱敏（Redaction）**。② **Starlette `BaseHTTPMiddleware` 与 `ContextVar` 陷阱**：`@app.middleware('http')` 底层基于 Starlette 的 **`BaseHTTPMiddleware`**，它会把下游请求包进单独的 anyio 子任务和流管道里执行——下游路由或依赖里对 `ContextVar` 的修改无法回传到外层中间件，异常或流式响应时还容易造成上下文丢失/泄漏！生产环境应改用**纯 ASGI 中间件**（直接实现 `async def __call__(scope, receive, send)`），并在 `finally` 中调用 **`var.reset(token)`**；若内部用 `asyncio.to_thread` 切线程池，也需确保通过 **`contextvars.copy_context()`** 传递上下文，避免子线程日志 `trace_id` 变 `None`。",
             },
             {
                 "title": "在 IssueLens 全链路 Trace 排障闭环里的落地实践",
                 "body": "IssueLens 前端在每次分诊结果页底部展示一个低调的 `Trace ID` 复制按钮。当内测同学反馈「某个 Pydantic Issue 没搜出正确重复项」时，我只需拿这个 `trace_id` 查一次 `docker compose logs | grep <trace_id>` 和 `SELECT * FROM agent_traces WHERE trace_id = ...`，30 秒内就能看到是规则没抽对、三路召回漏掉、还是 Agent 决策误判。",
             },
         ],
+        "codeLang": "python",
+        "codeExample": (
+            "import json, logging, uuid\n"
+            "from contextvars import ContextVar\n\n"
+            "trace_id_var: ContextVar[str] = ContextVar(\"trace_id\", default=\"\")\n\n"
+            "class TraceIDMiddleware:  # 纯 ASGI 中间件，避开 BaseHTTPMiddleware 子任务上下文坑\n"
+            "    def __init__(self, app):\n"
+            "        self.app = app\n\n"
+            "    async def __call__(self, scope, receive, send):\n"
+            "        if scope[\"type\"] != \"http\":\n"
+            "            return await self.app(scope, receive, send)\n"
+            "        headers = dict(scope.get(\"headers\", []))\n"
+            "        tid = headers.get(b\"x-request-id\", b\"\").decode() or f\"tr_{uuid.uuid4().hex[:8]}\"\n"
+            "        token = trace_id_var.set(tid)\n"
+            "        async def send_with_header(msg):\n"
+            "            if msg[\"type\"] == \"http.response.start\":\n"
+            "                msg.setdefault(\"headers\", []).append((b\"x-request-id\", tid.encode()))\n"
+            "            await send(msg)\n"
+            "        try:\n"
+            "            await self.app(scope, receive, send_with_header)\n"
+            "        finally:\n"
+            "            trace_id_var.reset(token)  # 严格复位，防止上下文泄漏\n\n"
+            "# FastAPI 入队时跨进程显式透传 trace_id\n"
+            "await arq_pool.enqueue_job(\"run_triage\", job_id=job_id, trace_id=trace_id_var.get())\n\n"
+            "# ARQ Worker 入口重新绑定回本进程 ContextVar\n"
+            "async def run_triage(ctx, job_id: str, trace_id: str):\n"
+            "    token = trace_id_var.set(trace_id)\n"
+            "    try:\n"
+            "        logging.info(json.dumps({\"event\": \"worker_start\", \"trace_id\": trace_id_var.get(), \"job_id\": job_id}))\n"
+            "    finally:\n"
+            "        trace_id_var.reset(token)"
+        ),
+        "codeDiff": {
+            "title": "异步链路追踪：全局变量 / threading.local 串台 vs 纯 ASGI + ContextVar + ARQ 显式透传",
+            "lang": "python",
+            "badTitle": "❌ 翻车写法：全局变量 / threading.local 存 trace_id，且不传给 Worker",
+            "badCode": (
+                "import threading\n"
+                "local_ctx = threading.local()  # 单线程 asyncio 协程共享同一线程，必串台！\n\n"
+                "@app.middleware(\"http\")  # BaseHTTPMiddleware 额外包一层子任务\n"
+                "async def trace_mw(request, call_next):\n"
+                "    local_ctx.trace_id = str(uuid.uuid4())  # 协程 B 一进来立刻覆盖协程 A！\n"
+                "    return await call_next(request)\n\n"
+                "await arq_pool.enqueue_job(\"run_triage\", job_id=job_id)  # Worker 里 trace_id 断链"
+            ),
+            "badWhy": "① 单线程多协程下全局变量和 `threading.local` 都会在 `await` 切换时被其他请求覆写，导致日志张冠李戴；② 不把 `trace_id` 放进队列载荷，ARQ Worker 进程根本拿不到追踪号。",
+            "goodTitle": "✅ 生产级写法：纯 ASGI 中间件 + ContextVar.reset + ARQ 载荷显式透传",
+            "goodCode": (
+                "trace_id_var: ContextVar[str] = ContextVar(\"trace_id\", default=\"\")\n\n"
+                "class TraceIDMiddleware:  # 纯 ASGI，无子任务上下文丢失风险\n"
+                "    async def __call__(self, scope, receive, send):\n"
+                "        token = trace_id_var.set(f\"tr_{uuid.uuid4().hex[:8]}\")\n"
+                "        try:\n"
+                "            await self.app(scope, receive, send)\n"
+                "        finally:\n"
+                "            trace_id_var.reset(token)\n\n"
+                "# 跨进程显式写入队列载荷，Worker 启动时 trace_id_var.set(trace_id)\n"
+                "await arq_pool.enqueue_job(\"run_triage\", job_id=job_id, trace_id=trace_id_var.get())"
+            ),
+            "goodWhy": "`ContextVar` 按协程任务严格隔离零串台，`finally: reset(token)` 防泄漏，纯 ASGI 规避 `BaseHTTPMiddleware` 陷阱，队列显式透传打通 API → Worker 全链路。",
+        },
         "interviewTree": [
             {
                 "tier": "一面基础",
@@ -363,10 +521,10 @@ V12_W9_W13_NOTES: dict[str, dict[str, Any]] = {
                 "title": "生产级 `/health` 设计原则 + `ruff` 工程规范化",
                 "body": "把线上可运维性和代码整洁度一次做到位，重点把握 4 个细节：",
                 "bullets": [
-                    "**区分 Liveness（存活探针）与 Readiness（就绪探针）**：存活探针只检查进程事件循环没卡死（不连外部 DB，避免 PG 抖动导致整个应用集群被编排器雪崩重启）；就绪探针 `/health` 并发执行 **PostgreSQL `SELECT 1`** 与 **Redis `PING`**，任一强依赖不可达即返回 **HTTP 503**。",
-                    "**探活严格限超时与免鉴权**：用 `asyncio.gather` 并发探测并包裹 `asyncio.wait_for(..., timeout=2.0)`，同时把 `/health` 排除在业务鉴权和限流中间件之外（避免自己把自己限流返回 429）。",
+                    "**区分 Liveness（存活探针）与 Readiness（就绪探针）**：存活探针只检查进程事件循环没卡死（不连外部 DB，避免 PG 抖动导致整个应用集群被编排器雪崩重启）；就绪探针 `/health` 并发执行 **PostgreSQL `SELECT 1`** 与 **Redis `PING`**，任一强依赖不可达即返回 **HTTP 503**。反代侧消费方式上，Caddy 支持主动上游探活（`health_uri /health` 定时拉取），类似 **Nginx 的被动熔断 `max_fails=3 fail_timeout=30s`**（连续失败 3 次暂摘流 30 秒），两者均依赖准确的 200/503 状态码。",
+                    "**探活严格限超时与免鉴权**：用 `asyncio.gather` 并发探测并包裹 `asyncio.wait_for(..., timeout=1.5)`，同时把 `/health` 排除在业务鉴权和限流中间件之外（避免自己把自己限流返回 429）。",
                     "**注意区分强依赖与弱依赖**：PG 和 Redis 挂了系统无法承接任务，必须报 503；但**绝不要在 `/health` 里发真实 LLM 请求**（既烧钱又慢，且 LLM 临时抖动我们有降级能力，不应摘掉服务节点）。",
-                    "**`ruff` 一体化代码清理**：在 `pyproject.toml` 启用 `E`（PEP8）、`F`（Pyflakes 未用变量/导入）、`I`（isort 排序）、`B`（flake8-bugbear 隐藏陷阱，如可变默认参数）、`UP`（Python 3.11+ 现代语法）与 `ASYNC`（防异步函数内误用阻塞调用），配合 **`pre-commit` 与 CI 门禁** 保持仓库清爽。",
+                    "**`ruff` 一体化代码清理 + `pre-commit` 钩子**：在 `pyproject.toml` 启用 `E/F/I/B/UP/ASYNC` 规则集；本地用 **`pre-commit` 钩子**（在每次 `git commit` 前自动执行检查，把脏代码挡在提交之前）配合 **`ruff format .`**（原地自动格式化），而 CI 流水线必须跑 **`ruff format --check`**（只读校验不改文件，发现格式漂移直接返回非零退出码拦截合并）。",
                 ],
             },
             {
@@ -378,6 +536,64 @@ V12_W9_W13_NOTES: dict[str, dict[str, Any]] = {
                 "body": "IssueLens 的 `/health` 接口并发执行 PG `SELECT 1` 和 Redis `PING`（均设 1.5s 超时），返回各依赖状态及毫秒延迟，直接被 `docker-compose.yml` 的 `healthcheck` 与 Caddy 上游探活消费；同时全仓库启用 `ruff check` + `ruff format --check`，保持零 lint 警告封版。",
             },
         ],
+        "codeLang": "python",
+        "codeExample": (
+            "import asyncio, time\n"
+            "from fastapi import Depends\n"
+            "from fastapi.responses import JSONResponse\n"
+            "from sqlalchemy import text\n"
+            "from sqlalchemy.ext.asyncio import AsyncSession\n\n"
+            "async def _probe(name: str, coro, timeout: float = 1.5) -> tuple[str, dict]:\n"
+            "    t0 = time.perf_counter()\n"
+            "    try:\n"
+            "        await asyncio.wait_for(coro, timeout=timeout)\n"
+            "        return name, {\"status\": \"up\", \"ms\": round((time.perf_counter() - t0) * 1000, 1)}\n"
+            "    except Exception as exc:\n"
+            "        return name, {\"status\": \"down\", \"error\": type(exc).__name__}\n\n"
+            "@app.get(\"/health\")\n"
+            "async def health_check(db: AsyncSession = Depends(get_db)):\n"
+            "    results = dict(\n"
+            "        await asyncio.gather(\n"
+            "            _probe(\"pg\", db.execute(text(\"SELECT 1\")), timeout=1.5),\n"
+            "            _probe(\"redis\", redis_client.ping(), timeout=1.5),\n"
+            "        )\n"
+            "    )\n"
+            "    healthy = all(v[\"status\"] == \"up\" for v in results.values())\n"
+            "    return JSONResponse(\n"
+            "        status_code=200 if healthy else 503,\n"
+            "        content={\"status\": \"ok\" if healthy else \"unhealthy\", **results},\n"
+            "    )"
+        ),
+        "codeDiff": {
+            "title": "健康检查接口：无超时串行探活（挂死/抛 500）vs 并发 wait_for 短超时 + 精准 HTTP 503",
+            "lang": "python",
+            "badTitle": "❌ 翻车写法：无超时串行 await、异常未兜底成 503，或直接写死 200",
+            "badCode": (
+                "@app.get(\"/health\")\n"
+                "async def health_check(db: AsyncSession = Depends(get_db)):\n"
+                "    # 坑 1：无 wait_for 超时，PG 卡死时探活请求永久挂起耗尽连接池\n"
+                "    await db.execute(text(\"SELECT 1\"))\n"
+                "    # 坑 2：串行探测，且异常直接抛 500（无法给出结构化 down 详情）\n"
+                "    await redis_client.ping()\n"
+                "    return {\"status\": \"ok\"}"
+            ),
+            "badWhy": "数据库僵死时无短超时保护会导致探活堆积打满 Worker；串行等待拉长耗时，异常未捕获返回 500 而非标准 `503 Service Unavailable` 且丢失各依赖独立状态。",
+            "goodTitle": "✅ 生产级写法：asyncio.gather 并发 + wait_for(1.5s) + try/except 返回 HTTP 503",
+            "goodCode": (
+                "@app.get(\"/health\")\n"
+                "async def health_check(db: AsyncSession = Depends(get_db)):\n"
+                "    results = dict(await asyncio.gather(\n"
+                "        _probe(\"pg\", db.execute(text(\"SELECT 1\")), timeout=1.5),\n"
+                "        _probe(\"redis\", redis_client.ping(), timeout=1.5),\n"
+                "    ))\n"
+                "    ok = all(v[\"status\"] == \"up\" for v in results.values())\n"
+                "    return JSONResponse(\n"
+                "        status_code=200 if ok else 503,\n"
+                "        content={\"status\": \"ok\" if ok else \"unhealthy\", **results},\n"
+                "    )"
+            ),
+            "goodWhy": "PG 与 Redis 并发探活 + 1.5s 硬超时防雪崩，单依赖故障也能完整汇报两方状态并返回标准 HTTP 503 供 Docker/Caddy 摘流。",
+        },
         "interviewTree": [
             {
                 "tier": "一面基础",
@@ -444,7 +660,7 @@ V12_W9_W13_NOTES: dict[str, dict[str, Any]] = {
                 "title": "容器瘦身、有序启动与高转化 README 的实操标准",
                 "body": "封版验收拆成 3 个明确动作：",
                 "bullets": [
-                    "**Dockerfile 优化四原则**：① 选用 `python:3.12-slim`（避开 Alpine 下 C 扩展编译慢的坑）；② **多阶段构建**把 `gcc`/构建工具留在 builder 层；③ 利用**层缓存顺序**——先拷贝锁文件并安装依赖（加 `--no-cache-dir`），最后再 `COPY` 变动最频繁的业务代码，改一行代码重构建只需 2 秒；④ 创建**非 root 用户**运行进程，缩小容器逃逸风险。",
+                    "**Dockerfile 优化四原则**：① 选用 `python:3.12-slim`（避开 Alpine 的 **`musl libc` 与 `glibc` `manylinux` 预编译 wheel 不兼容**而退化为从源码慢编译 `psycopg`/`numpy` 等 C 扩展的坑）；② **多阶段构建**把 `gcc`/构建工具留在 builder 层；③ 利用**层缓存顺序**——先拷贝锁文件并安装依赖（加 `--no-cache-dir`），最后再 `COPY` 变动最频繁的业务代码，改一行代码重构建只需 2 秒；④ 创建**非 root 用户**运行进程，缩小容器逃逸风险。",
                     "**`.dockerignore` 安全防线**：把 `.env`、`.git`、`.venv`、`tests/`（或按需）排除在构建上下文之外，既把构建上下文从几百 MB 压到几 MB，又彻底杜绝本地 `.env` 密钥被打进镜像层。",
                     "**`docker-compose.yml` 健康检查闭环**：为 `postgres` 配置 `pg_isready -U ...`、为 `redis` 配置 `redis-cli ping`、为 `api` 配置 `/health` 探针，下游服务全部通过 **`depends_on` + `condition: service_healthy`** 串联，再配 `restart: unless-stopped` 实现优雅自愈。",
                     "**README 黄金结构**：① 1 句话定位 + 在线体验链接；② 清晰的系统架构图（标注 FastAPI / Redis / ARQ / PG 混合检索 / 受控 Agent / 校验门禁）；③ **量化评测结果表**（纯关键词 vs 纯向量 vs 三路混合 vs +Agent 的 Recall/MRR/拦截率/成本）；④ 3 条命令完成一键启动与验证。",
@@ -452,13 +668,68 @@ V12_W9_W13_NOTES: dict[str, dict[str, Any]] = {
             },
             {
                 "title": "最容易踩的 2 个坑：先 `COPY .` 破坏层缓存 & 容器里漏掉 `PID 1` 信号处理",
-                "body": "① **把 `COPY . .` 写在 `pip install` 之前**：只要改了一行注释，依赖安装层缓存立刻全部失效，每次构建都得重新下载几百 MB 包！② **`CMD` 用 shell 字符串形式导致优雅停机失效**：写成 `CMD \"uvicorn app.main:app\"` 会多包一层 `/bin/sh -c`，`docker stop` 发出的 **`SIGTERM`** 传不到 uvicorn，每次停机都白等 10 秒强杀；必须用 **exec JSON 数组形式** `CMD [\"uvicorn\", \"app.main:app\", \"--host\", \"0.0.0.0\"]` 让应用直接做 **`PID 1`** 接信号。",
+                "body": "① **把 `COPY . .` 写在 `pip install` 之前**：只要改了一行注释，依赖安装层缓存立刻全部失效，每次构建都得重新下载几百 MB 包！② **`CMD` 用 shell 字符串形式导致优雅停机失效**：写成 `CMD \"uvicorn app.main:app\"` 会多包一层 `/bin/sh -c`，`docker stop` 发出的 **`SIGTERM`** 传不到 uvicorn，每次停机都白等 `stop_grace_period`（默认 10 秒）超时后被内核发送 **`SIGKILL`（Exit Code 137）** 粗暴强杀；必须用 **exec JSON 数组形式** `CMD [\"uvicorn\", \"app.main:app\", \"--host\", \"0.0.0.0\"]` 让应用直接做 **`PID 1`** 接信号。",
             },
             {
                 "title": "在 IssueLens v1.0 封版容器与 README 里的落地实践",
                 "body": "IssueLens v1.0 封版时打上 Git Tag `v1.0.0`，通过多阶段 Dockerfile 将镜像压至 240MB 左右，在干净环境执行 `docker compose up --build -d` 后，PG → Redis → Alembic 迁移 → API → ARQ Worker 按 `service_healthy` 顺序自动拉起，README 首页直接附上离线消融实验表与演示截图。",
             },
         ],
+        "codeLang": "yaml",
+        "codeExample": (
+            "# docker-compose.yml：健康检查 + condition: service_healthy 焊死启动顺序\n"
+            "services:\n"
+            "  postgres:\n"
+            "    image: pgvector/pgvector:pg16\n"
+            "    healthcheck:\n"
+            "      test: [\"CMD-SHELL\", \"pg_isready -U issuelens -d issuelens\"]\n"
+            "      interval: 5s\n"
+            "      timeout: 3s\n"
+            "      retries: 10\n"
+            "  redis:\n"
+            "    image: redis:7-alpine\n"
+            "    healthcheck:\n"
+            "      test: [\"CMD\", \"redis-cli\", \"ping\"]\n"
+            "      interval: 5s\n"
+            "      timeout: 3s\n"
+            "      retries: 10\n"
+            "  api:\n"
+            "    build: .\n"
+            "    depends_on:\n"
+            "      postgres:\n"
+            "        condition: service_healthy\n"
+            "      redis:\n"
+            "        condition: service_healthy\n"
+            "    restart: unless-stopped"
+        ),
+        "codeDiff": {
+            "title": "Dockerfile 封版：单阶段破坏缓存 + shell 吞信号 vs 多阶段瘦身 + 层缓存 + exec PID 1",
+            "lang": "bash",
+            "badTitle": "❌ 翻车写法：先 COPY . . 毁缓存 + root 运行 + shell 形式触发 SIGKILL(137)",
+            "badCode": (
+                "FROM python:3.12\n"
+                "WORKDIR /app\n"
+                "COPY . .                       # 改一行注释就令 pip install 缓存全失效，且误拷 .env！\n"
+                "RUN pip install -r requirements.txt\n"
+                "CMD uvicorn app.main:app --host 0.0.0.0  # /bin/sh -c 吞掉 SIGTERM，超时 SIGKILL(137)"
+            ),
+            "badWhy": "① `python:3.12` 体积超 1GB 且 `COPY . .` 在前导致每次改代码重装全量依赖；② root 身份运行且 shell 形式无法接收 `SIGTERM` 优雅停机。",
+            "goodTitle": "✅ 生产级写法：python:3.12-slim 多阶段构建 + 依赖先行 + 非 root + exec 数组",
+            "goodCode": (
+                "FROM python:3.12-slim AS builder\n"
+                "WORKDIR /build\n"
+                "COPY pyproject.toml uv.lock ./\n"
+                "RUN pip install --no-cache-dir --prefix=/install .\n\n"
+                "FROM python:3.12-slim\n"
+                "RUN useradd -m appuser\n"
+                "WORKDIR /app\n"
+                "COPY --from=builder /install /usr/local\n"
+                "COPY app/ ./app/               # 源码放最后，命中依赖层秒级重建\n"
+                "USER appuser\n"
+                "CMD [\"uvicorn\", \"app.main:app\", \"--host\", \"0.0.0.0\", \"--port\", \"8000\"]"
+            ),
+            "goodWhy": "避开 Alpine musl wheel 编译坑、多阶段剥离构建工具将镜像压至 ~240MB，非 root 运行且 exec 数组直做 PID 1 接住 `SIGTERM` 优雅排空请求。",
+        },
         "interviewTree": [
             {
                 "tier": "一面基础",
@@ -668,7 +939,7 @@ V12_W9_W13_NOTES: dict[str, dict[str, Any]] = {
         "tinyExample": (
             "2C2G 轻量服务器初始化与安全部署 4 步速查：\n"
             "• 安全基线：建普通用户 `deploy` + 禁用 root 密码登录（仅 SSH 公钥）+ 云安全组/UFW 仅放行 `22 / 80 / 443`；\n"
-            "• 防 OOM 救命绳：开 `2GB Swap` + Compose 为 PG/API/Worker 分别设 `mem_limit`（如 PG 512M、API 512M、Worker 512M）；\n"
+            "• 防 OOM 救命绳：开 `2GB Swap` + Compose 为 PG/API/Worker 分别设 `deploy.resources.limits.memory`（Compose v2 亦兼容 `mem_limit`，如 PG 512M、API 512M、Worker 512M）；\n"
             "• 端口收敛：PG(5432) 与 Redis(6379) 只监听 `127.0.0.1` 或仅留 Docker 内网，绝不暴露公网 `0.0.0.0`；\n"
             "• 数据持久化：PG 挂载命名卷 `pg_data:/var/lib/postgresql/data`，`docker compose up -d` 重建容器不丢数据。"
         ),
@@ -687,9 +958,9 @@ V12_W9_W13_NOTES: dict[str, dict[str, Any]] = {
                 "title": "轻量云生产上线四道防线：安全、内网、内存、持久化",
                 "body": "按标准清单做初始化，2C2G/2C4G 机器也能稳稳扛住简历演示期全部访问：",
                 "bullets": [
-                    "**① 安全与防火墙基线**：关闭 SSH 密码认证改用 **SSH 公钥登录**；在云厂商安全组层面严格只开放 **80/443（HTTP/HTTPS）** 和管理端口 22（最好限制仅自己常用 IP 或开启 fail2ban）。",
-                    "**② 内部端口零公网暴露（警惕 Docker 绕过 UFW）**：Docker 在宿主机写 `ports: \"6379:6379\"` 时会直接往 `iptables` 链插入 `ACCEPT`，**直接绕过 UFW 防火墙**！正确做法是把 PG、Redis、FastAPI 放在同一个 Docker 自定义内网里通过服务名（`postgres:5432`）互访，宿主机外部只让反向代理监听 80/443。",
-                    "**③ 2C2G 内存精打细算（Swap + 限额）**：通过 `fallocate -l 2G /swapfile && mkswap && swapon` 开启 **2GB Swap 分区** 当缓冲气囊；调小 Postgres 的 `shared_buffers=256MB`，Uvicorn 设 `--workers 1`（或 2C4G 设 2），并为各容器设置 **`limits.memory`** 与 Docker **日志轮转**（`max-size: \"20m\"`, `max-file: \"3\"`）。",
+                    "**① 安全与防火墙基线**：关闭 SSH 密码认证改用 **SSH 公钥登录**；在云厂商安全组层面严格只开放 **80/443（HTTP/HTTPS）** 和管理端口 22（最好限制仅自己常用 IP，并开启 **`fail2ban`** 监控 SSH 登录日志、对短时间连续暴力破解失败的来源 IP 自动拉黑封禁）。",
+                    "**② 内部端口零公网暴露（彻底搞懂 Docker 绕过 UFW）**：Docker 写 `ports: - \"5432:5432\"`（默认绑定 `0.0.0.0`）时，会直接在宿主机 **`iptables` 的 `PREROUTING NAT` / `DOCKER` / `DOCKER-USER` 链** 插入放行与转发规则，其匹配优先级**高于 UFW 默认接管的 `INPUT` / `FORWARD` 链**！也就是说，哪怕你在 UFW 里禁了 5432/6379，公网数据包依然会先走 NAT 转发直达容器。正确做法是生产环境的 PG、Redis、FastAPI 仅放在同一个 Docker 自定义内网通过服务名互访（或本地调试显式绑定 **`127.0.0.1:5432:5432`**），公网只留反代 80/443。",
+                    "**③ 2C2G 内存精打细算（Swap + 限额 + 连接池）**：通过 `fallocate -l 2G /swapfile && mkswap && swapon` 开启 **2GB Swap 分区** 当缓冲气囊；调小 Postgres 的 `shared_buffers=256MB`、**控制 `asyncpg` 连接池大小**（如 `pool_size=5, max_overflow=5`，防止高并发下连接进程把 2C2G 吃爆触发 OOM），Uvicorn 设 `--workers 1`（2C4G 设 2），并为各容器配置 **`deploy.resources.limits.memory`** 与 Docker **日志轮转**（`max-size: \"20m\"`, `max-file: \"3\"`）。",
                     "**④ 持久化与备份**：数据库目录挂在 **Docker 命名卷**，写一条定时 **`pg_dump`** 压缩备份脚本，确保删容器重拉数据丝毫不丢。",
                 ],
             },
@@ -702,6 +973,77 @@ V12_W9_W13_NOTES: dict[str, dict[str, Any]] = {
                 "body": "IssueLens 部署在 2C4G 学生轻量云上，公网仅暴露 Caddy 的 80/443 端口，PG（含 pgvector HNSW 索引）、Redis、FastAPI 与 ARQ Worker 全在私有 bridge 网络内通信，实测常驻内存占用 ~1.1GB，附带 2GB Swap 和日志轮转，简历投递期连续运行 30 天零宕机。",
             },
         ],
+        "codeLang": "yaml",
+        "codeExample": (
+            "# docker-compose.prod.yml：端口收敛内网 + 内存上限 + 日志轮转 + 命名卷持久化\n"
+            "services:\n"
+            "  postgres:\n"
+            "    image: pgvector/pgvector:pg16\n"
+            "    command: [\"postgres\", \"-c\", \"shared_buffers=256MB\", \"-c\", \"max_connections=50\"]\n"
+            "    # 生产零公网端口映射；仅若需宿主机本地连库才显式写 \"127.0.0.1:5432:5432\"\n"
+            "    networks: [internal]\n"
+            "    volumes:\n"
+            "      - pg_data:/var/lib/postgresql/data\n"
+            "    deploy:\n"
+            "      resources:\n"
+            "        limits:\n"
+            "          memory: 512M\n"
+            "    logging:\n"
+            "      driver: json-file\n"
+            "      options:\n"
+            "        max-size: \"20m\"\n"
+            "        max-file: \"3\"\n"
+            "  redis:\n"
+            "    image: redis:7-alpine\n"
+            "    networks: [internal]\n"
+            "    deploy:\n"
+            "      resources:\n"
+            "        limits:\n"
+            "          memory: 256M\n"
+            "  api:\n"
+            "    build: .\n"
+            "    networks: [internal]\n"
+            "    deploy:\n"
+            "      resources:\n"
+            "        limits:\n"
+            "          memory: 512M\n"
+            "networks:\n"
+            "  internal:\n"
+            "    driver: bridge\n"
+            "volumes:\n"
+            "  pg_data:"
+        ),
+        "codeDiff": {
+            "title": "轻量云端口与内存隔离：0.0.0.0 绕过 UFW 裸奔 vs 内网收敛/127.0.0.1 + 内存限额",
+            "lang": "yaml",
+            "badTitle": "❌ 翻车写法：直接映射 5432/6379 到 0.0.0.0（绕过 UFW）且无内存上限",
+            "badCode": (
+                "services:\n"
+                "  postgres:\n"
+                "    image: pgvector/pgvector:pg16\n"
+                "    ports:\n"
+                "      - \"5432:5432\"  # 默认绑 0.0.0.0，Docker iptables 链优先级高于 UFW，直曝公网！\n"
+                "  redis:\n"
+                "    image: redis:7-alpine\n"
+                "    ports:\n"
+                "      - \"6379:6379\"  # 公网扫到无密码 Redis，半小时变挖矿肉鸡"
+            ),
+            "badWhy": "Docker 写 `PREROUTING NAT`/`DOCKER` 链直接绕过 UFW 防火墙规则；且无 `limits.memory` 与日志轮转，2C2G 机器极易被 OOM Killer 杀穿或写爆磁盘。",
+            "goodTitle": "✅ 生产级写法：仅 Docker 内网互通（或 127.0.0.1 绑定）+ deploy.resources.limits.memory",
+            "goodCode": (
+                "services:\n"
+                "  postgres:\n"
+                "    image: pgvector/pgvector:pg16\n"
+                "    ports:\n"
+                "      - \"127.0.0.1:5432:5432\"  # 或生产直接删除 ports，仅靠 networks: [internal] 互访\n"
+                "    networks: [internal]\n"
+                "    deploy:\n"
+                "      resources:\n"
+                "        limits:\n"
+                "          memory: 512M         # 防单容器吃光 2C2G 拖死宿主机"
+            ),
+            "goodWhy": "从网络层彻底消除 5432/6379 公网暴露面，配合 `deploy.resources.limits.memory`、Swap 与 `asyncpg` 小连接池让 2C2G/2C4G 稳态运行。",
+        },
         "interviewTree": [
             {
                 "tier": "一面基础",
@@ -770,10 +1112,10 @@ V12_W9_W13_NOTES: dict[str, dict[str, Any]] = {
                 "title": "Caddy 反向代理与自动 HTTPS 的底层机制",
                 "body": "搞懂下面 4 个机制，面试官从 Nginx 切到 Caddy 追问也能对答如流：",
                 "bullets": [
-                    "**① ACME HTTP-01 自动签发流程**：域名 DNS A 记录指向云服务器公网 IP 后，Caddy 向 Let's Encrypt 发起签发请求 → CA 给出一段随机 Token → CA 访问 `http://你的域名/.well-known/acme-challenge/<token>` 验明正身 → 验证通过即下发 90 天证书并由 Caddy 定时续期（剩 30 天时自动更新）。",
+                    "**① ACME `HTTP-01` 与 `TLS-ALPN-01` 自动签发流程**：域名 DNS A 记录指向云服务器公网 IP 后，Caddy 向 Let's Encrypt 发起签发请求——常用 **`HTTP-01`** 由 CA 访问 80 端口 `http://你的域名/.well-known/acme-challenge/<token>` 验明正身；若 80 端口受限，Caddy 还支持 **`TLS-ALPN-01`**（在 **443 端口 TLS 握手阶段**通过专用 ALPN 扩展协议出示临时自签证明完成校验）。验证通过即下发 90 天证书并在剩余约 30 天时自动无感续期。",
                     "**② TLS 终结与长连接复用**：外部用户到 Caddy 走加密 HTTPS（支持 HTTP/2 与 HTTP/3 QUIC），Caddy 到内网 `api:8000` 走低开销 HTTP，减轻 Python 进程的加密 CPU 压力。",
-                    "**③ 真实 IP 透传与信任边界（极高频安全考题）**：反向代理之后，FastAPI 拿到的 `request.client.host` 其实是 Caddy 的内网 IP（如 `172.18.0.5`）！如果不处理，Redis 单 IP 限流会把全网所有用户当成同一个 IP 一起封杀！正确配置是 Caddy 透传 **`X-Forwarded-For`**，同时 Uvicorn 开启 `--proxy-headers` 且将 `--forwarded-allow-ips` **严格限定为 Caddy 容器网段**（绝不乱写 `*` 信任公网直传的伪造头）。",
-                    "**④ SSE / WebSocket 流式响应支持**：如果前端要看 Agent 实时流式输出，Caddy 默认支持长连接透传，必要时设 **`flush_interval -1`** 关闭缓冲实现逐字推送。",
+                    "**③ 真实 IP 透传与信任边界（Caddy vs Nginx 对照）**：反向代理后 FastAPI 看到的 `request.client.host` 是反代内网 IP，不处理会让单 IP 限流误封全站。**Caddy 默认自动透传** `X-Forwarded-For` 与 `X-Forwarded-Proto`，而 **Nginx 必须手动写 `proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;`**；后端 Uvicorn 同时要开启 `--proxy-headers` 且将 `--forwarded-allow-ips` **严格限定为反代容器网段**（绝不写 `*` 信任公网伪造头）。",
+                    "**④ SSE / WebSocket 流式响应支持（Caddy vs Nginx 对照）**：前端接收 Agent 实时 SSE 流式推流时，**Caddy 设 `flush_interval -1`** 立刻刷出每个数据块，等价于 **Nginx 配 `proxy_buffering off;` 并配合响应头 `X-Accel-Buffering: no`** 禁用代理缓冲，彻底消除流式卡顿。",
                 ],
             },
             {
@@ -785,6 +1127,25 @@ V12_W9_W13_NOTES: dict[str, dict[str, Any]] = {
                 "body": "IssueLens 用 Docker Compose 启动 `caddy:2-alpine` 并挂载 `caddy_data:/data`，6 行 `Caddyfile` 搞定自动 HTTPS、Zstd/Gzip 压缩与反向代理到 `api:8000`；FastAPI 侧只在信任 Caddy 内网代理前提下解析客户端真实 IP，供后续 Redis 限流器使用。",
             },
         ],
+        "codeLang": "bash",
+        "codeExample": (
+            "# /etc/caddy/Caddyfile — IssueLens 生产自动 HTTPS + 静态前端 + SSE 流式反代\n"
+            "issuelens.example.com {\n"
+            "    encode zstd gzip\n\n"
+            "    # 后端 API 与 SSE 流式分诊：立即刷出，不攒缓冲（等价 Nginx proxy_buffering off）\n"
+            "    handle /api/* {\n"
+            "        reverse_proxy api:8000 {\n"
+            "            flush_interval -1\n"
+            "        }\n"
+            "    }\n\n"
+            "    # 托管构建好的 Vite 前端静态产物 dist/，SPA 路由回退 index.html\n"
+            "    handle {\n"
+            "        root * /srv/dist\n"
+            "        try_files {path} /index.html\n"
+            "        file_server\n"
+            "    }\n"
+            "}"
+        ),
         "interviewTree": [
             {
                 "tier": "一面基础",
@@ -856,18 +1217,70 @@ V12_W9_W13_NOTES: dict[str, dict[str, Any]] = {
                     "**① 固定窗口计数器**：`INCR rl:{ip}:{minute}` + 设 60s TTL，内存最省但存在**临界突刺问题**（在 00:59 打满 5 次、01:01 再打 5 次，2 秒内放过 10 次）。",
                     "**② 滑动窗口（Redis ZSET）**：以时间戳作 `score` 写入有序集合，每次先 `ZREMRANGEBYSCORE` 清理 `now - 60s` 之前的记录，再 `ZCARD` 统计窗口内请求数，精准消除边界突刺。",
                     "**③ 令牌桶（Token Bucket）vs 漏桶（Leaky Bucket）**：**令牌桶**以恒定速率放令牌、允许一定程度的合理突发流量（最适合对外 API 网关）；**漏桶**强制以恒定速率流出、绝对削峰填谷（适合保护脆弱下游）。",
-                    "**④ Redis Lua 脚本原子性**：把判断、递增、设置过期时间写进同一段 **Lua 脚本**（通过 `EVALSHA` 缓存调用）。因为 Redis 主线程单线程顺序执行 Lua，既彻底消除 `GET + INCR` 并发超卖，也杜绝 `INCR` 成功但 `EXPIRE` 失败造成「永久死锁 Key」。",
+                    "**④ Redis Lua 脚本原子性与 `EVALSHA`**：把判断、递增、设置过期时间写进同一段 **Lua 脚本**，并用 **`EVALSHA`** 执行（提前把脚本缓存到 Redis 服务端，每次只传 40 字节 **SHA-1 摘要**而不再重复发送整段脚本源码，比 `EVAL` 省网络带宽与解析开销，缓存未命中时自动回退加载）。因为 Redis 主线程单线程顺序执行 Lua，既彻底消除 `GET + INCR` 并发超卖，也杜绝 `INCR` 成功但 `EXPIRE` 失败造成「永久死锁 Key」。",
                 ],
             },
             {
-                "title": "最容易踩的 2 个坑：先读后写竞态超卖 & 忘了给全局配额配「只扣 LLM 不拦缓存」",
-                "body": "① **非原子 `GET` + `INCR` + `EXPIRE`**：并发 20 个请求同时 `GET` 到 `count=4`（上限 5），于是 20 个全部放行直接穿仓！② **命中缓存/幂等或预置案例还扣配额**：用户点击首页预置的 3 个经典体验案例、或者命中已有分诊缓存时，根本没有调外部 LLM，如果入口中间件无脑扣减每日 LLM 配额，不仅误伤体验，还会让真实额度白白蒸发——**单 IP 防刷在入口层做**，全局 LLM 每日配额**只在真正调大模型前扣减**！",
+                "title": "最容易踩的 3 个坑：先读后写竞态超卖、`X-Forwarded-For` 伪造绕过 & 缓存命中误扣配额",
+                "body": "① **非原子 `GET` + `INCR` + `EXPIRE`**：并发 20 个请求同时 `GET` 到 `count=4`（上限 5），于是 20 个全部放行直接穿仓！② **`X-Forwarded-For` 伪造绕过风险**：如果限流中间件直接读取客户端发来的 `X-Forwarded-For` 首个（最左侧）IP，攻击者只要每次请求随机塞一个假 Header（`X-Forwarded-For: 1.2.3.x`）就能 100% 绕过单 IP 限流！**绝不盲信客户端传来的 `X-Forwarded-For` 首个 IP**——只有在流量必经可信反代（Caddy/Nginx）且由反代覆写/追加的前提下，才从右往左取**最右侧可信代理注入的真实对端 IP**；否则一律只用 TCP 直连的 **`request.client.host`**。③ **命中缓存/幂等或预置案例还扣配额**：预置案例或命中已有缓存根本没调外部 LLM，**单 IP 防刷在入口层做**，而全局 LLM 每日配额**只在真正调大模型前扣减**！",
             },
             {
                 "title": "在 IssueLens 公网双层防刷配额里的落地实践",
                 "body": "IssueLens 在 FastAPI 依赖层挂了 Redis Lua 滑动窗口单 IP 限流（超限返 HTTP 429 + `Retry-After`），并在 Agent 调用网关前挂了全局每日 LLM 预算计数器（按 UTC 日期分桶）。一旦触发日上限，自动切换至零 Token 消耗的 `hybrid_rules` 模式返回三路检索与规则解释，既守住钱包又保证面试官随时能体验。",
             },
         ],
+        "codeLang": "python",
+        "codeExample": (
+            "import time, uuid\n"
+            "from datetime import datetime, timezone\n\n"
+            "# Redis Lua ZSET 滑动窗口：单线程原子执行，register_script 底层自动走 EVALSHA\n"
+            "SLIDING_WINDOW_LUA = \"\"\"\n"
+            "local key = KEYS[1]\n"
+            "local now = tonumber(ARGV[1])\n"
+            "local win = tonumber(ARGV[2])\n"
+            "local limit = tonumber(ARGV[3])\n"
+            "local member = ARGV[4]\n"
+            "redis.call('ZREMRANGEBYSCORE', key, 0, now - win)\n"
+            "if redis.call('ZCARD', key) >= limit then return 0 end\n"
+            "redis.call('ZADD', key, now, member)\n"
+            "redis.call('PEXPIRE', key, win)\n"
+            "return 1\n"
+            "\"\"\"\n\n"
+            "async def allow_ip_request(redis_client, client_ip: str, limit: int = 5, win_ms: int = 60_000) -> bool:\n"
+            "    script = redis_client.register_script(SLIDING_WINDOW_LUA)\n"
+            "    now_ms = int(time.time() * 1000)\n"
+            "    return bool(await script(keys=[f\"rl:ip:{client_ip}\"], args=[now_ms, win_ms, limit, f\"{now_ms}:{uuid.uuid4().hex[:6]}\"]))\n\n"
+            "async def consume_daily_llm_quota(redis_client, daily_cap: int = 200) -> bool:\n"
+            "    \"\"\"只在真正调 LLM 前原子扣减；返回 False 时自动降级 hybrid_rules。\"\"\"\n"
+            "    day = datetime.now(timezone.utc).strftime(\"%Y-%m-%d\")\n"
+            "    key = f\"quota:llm:daily:{day}\"\n"
+            "    lua = \"local c=redis.call('INCR',KEYS[1]); if c==1 then redis.call('EXPIRE',KEYS[1],172800) end; return c<=tonumber(ARGV[1]) and 1 or 0\"\n"
+            "    return bool(await redis_client.register_script(lua)(keys=[key], args=[daily_cap]))"
+        ),
+        "codeDiff": {
+            "title": "公网防刷限流：非原子 GET+INCR+盲信 XFF vs 原子 Redis Lua ZSET 滑动窗口 + 全局日配额",
+            "lang": "python",
+            "badTitle": "❌ 翻车写法：分步 GET/INCR/EXPIRE 竞态超卖 + 盲信 X-Forwarded-For 首个 IP",
+            "badCode": (
+                "ip = request.headers.get(\"X-Forwarded-For\", request.client.host).split(\",\")[0]\n"
+                "cnt = int(await redis.get(f\"rl:{ip}\") or 0)  # 并发 20 请求同时读到 4 全放行！\n"
+                "if cnt >= 5:\n"
+                "    raise HTTPException(429)\n"
+                "await redis.incr(f\"rl:{ip}\")                 # 若下一行崩溃，产生无 TTL 永久死锁 Key\n"
+                "await redis.expire(f\"rl:{ip}\", 60)"
+            ),
+            "badWhy": "① 攻击者随手伪造 `X-Forwarded-For` 左端 IP 即可绕过限流；② `GET→INCR→EXPIRE` 非原子导致高并发超卖与永久死锁 Key；③ 无全局每日 LLM 预算硬顶，代理池仍可刷爆账单。",
+            "goodTitle": "✅ 生产级写法：可信代理真实 IP + Lua ZSET 滑动窗口(EVALSHA) + 全局日配额降级",
+            "goodCode": (
+                "# 仅在可信反代网段下取最右侧反代写入的真实 IP，否则只信 request.client.host\n"
+                "ip = extract_trusted_client_ip(request, trusted_proxies={\"172.18.0.0/16\"})\n"
+                "if not await allow_ip_request(redis, ip, limit=5, win_ms=60_000):\n"
+                "    raise HTTPException(429, headers={\"Retry-After\": \"60\"})\n"
+                "# 真正调用 LLM 前检查全局日预算，超额降级零成本 hybrid_rules\n"
+                "use_llm = await consume_daily_llm_quota(redis, daily_cap=200)"
+            ),
+            "goodWhy": "Lua 脚本经 `EVALSHA` 在 Redis 单线程原子完成清理、计数与过期；真实 IP 防伪造；全局日配额兜底账单安全且超额优雅降级。",
+        },
         "interviewTree": [
             {
                 "tier": "一面基础",
@@ -949,6 +1362,61 @@ V12_W9_W13_NOTES: dict[str, dict[str, Any]] = {
                 "body": "IssueLens 首页顶部首屏直接放 3 张可一键加载的 Pydantic 经典案例卡片，其中第 2 张专门高亮「相似报错 · 不同复现条件对比」徽章；展开下方的 Trace 面板即可看到 `extract_signals → hybrid_search → get_issue_detail → verify_citations` 全过程，成为面试现场最吸睛的 2 分钟实时演示素材。",
             },
         ],
+        "codeLang": "python",
+        "codeExample": (
+            "# 首页 3 大黄金一键体验案例配置 + 受控缓存 / 实时重跑双开关\n"
+            "PRESET_DEMO_CASES = [\n"
+            "    {\n"
+            "        \"id\": \"dup_from_attributes\",\n"
+            "        \"badge\": \"案例 1 · 精准命中重复\",\n"
+            "        \"highlight\": \"看点：口语化标题 + 堆栈信号三路融合捞进 Top-1，带白名单引用绿标\",\n"
+            "        \"payload\": {\"repo\": \"pydantic/pydantic\", \"title\": \"from_attributes fails on SQLAlchemy proxy\", \"body\": \"pydantic 2.7.1 ValidationError...\"},\n"
+            "    },\n"
+            "    {\n"
+            "        \"id\": \"similar_error_diff_condition\",\n"
+            "        \"badge\": \"案例 2 · 相似报错不同版本对照\",\n"
+            "        \"highlight\": \"看点：纯向量相似度 0.91 误召，看 Agent 调 get_issue_detail 判 related_not_duplicate\",\n"
+            "        \"payload\": {\"repo\": \"pydantic/pydantic\", \"title\": \"RecursionError with self-referencing TypeAdapter\", \"body\": \"pydantic 2.10.3 Python 3.12...\"},\n"
+            "    },\n"
+            "    {\n"
+            "        \"id\": \"novel_bug_no_hallucination\",\n"
+            "        \"badge\": \"案例 3 · 无重复克制拒答\",\n"
+            "        \"highlight\": \"看点：库中无历史重复时不硬凑、不编造编号，输出建议补充的最小复现清单\",\n"
+            "        \"payload\": {\"repo\": \"pydantic/pydantic\", \"title\": \"Custom serializer conflict with dataclass slots\", \"body\": \"pydantic 2.11.0...\"},\n"
+            "    },\n"
+            "]\n\n"
+            "@app.post(\"/api/v1/demo/{case_id}\")\n"
+            "async def run_preset_demo(case_id: str, live_rerun: bool = False):\n"
+            "    case = get_preset_or_404(case_id)\n"
+            "    if not live_rerun:\n"
+            "        # 默认命中受控缓存：零 LLM 配额消耗、30ms 秒展完整 Trace，演示现场稳如泰山\n"
+            "        if cached := await redis_client.get(f\"demo:cache:{case_id}\"):\n"
+            "            return {\"source\": \"controlled_cache\", **json.loads(cached)}\n"
+            "    # 评委点「实时重跑」时走真实检索 + Agent 链路，生成全新 trace_id 验证绝非写死页面\n"
+            "    return await enqueue_triage_job(case[\"payload\"], bypass_cache=live_rerun)"
+        ),
+        "codeDiff": {
+            "title": "演示站首屏体验：空白冷启动 / 静态假页面 vs 3 案例铁三角 + 受控缓存与实时重跑",
+            "lang": "python",
+            "badTitle": "❌ 翻车写法：空白输入框逼用户自己贴日志，或写死假 JSON 经不起现场改动",
+            "badCode": (
+                "@app.get(\"/api/v1/demo\")\n"
+                "async def fake_demo():\n"
+                "    # 坑 1：写死静态假结论，面试官改个版本号输出丝毫不变立刻露馅\n"
+                "    # 坑 2：若完全不缓存每次直调真实 LLM，现场网络一抖白等 10 秒还烧光日配额\n"
+                "    return {\"verdict\": \"duplicate\", \"issue\": \"#1234\"}"
+            ),
+            "badWhy": "空白页劝退 90% 面试官；纯静态假数据缺乏真实 Trace 经不起拷问；无受控缓存又容易在面试现场超时或被反复点击耗尽每日配额。",
+            "goodTitle": "✅ 生产级写法：3 案例铁三角（含版本冲突反例）+ 受控缓存默认秒开 + live_rerun 开关",
+            "goodCode": (
+                "@app.post(\"/api/v1/demo/{case_id}\")\n"
+                "async def run_preset_demo(case_id: str, live_rerun: bool = False):\n"
+                "    if not live_rerun and (hit := await redis.get(f\"demo:cache:{case_id}\")):\n"
+                "        return {\"source\": \"controlled_cache\", **json.loads(hit)}  # 零配额秒开完整 Trace\n"
+                "    return await enqueue_triage_job(PRESETS[case_id], bypass_cache=True)  # 实时重跑"
+            ),
+            "goodWhy": "3 个案例覆盖「命中/反例对照/拒答」铁三角，默认零配额秒展真实 Trace，评委点实时重跑或改输入即刻生成新 `trace_id` 验证真系统。",
+        },
         "interviewTree": [
             {
                 "tier": "一面基础",
@@ -1001,21 +1469,21 @@ V12_W9_W13_NOTES: dict[str, dict[str, Any]] = {
         ),
         "coreTakeaways": [
             "**跳出「开发者诅咒（Curse of Knowledge）」**：自己写的代码永远知道按钮在哪、等 5 秒不是卡死；只有**真实外部试用者**才能在 1 分钟内暴露出盲区和体验硬伤。",
-            "**结构化反馈采集（`feedback` 表 + `trace_id` 关联）**：在演示站结果页放极简的「有用 / 误判」反馈按钮并绑定 **`trace_id`** 落库，让每一条吐槽都能精准回溯到当时的检索与推理现场。",
+            "**结构化反馈采集（`user_feedback` 表关联 `job_id` + `trace_id`）**：在演示站结果页放极简的「有用 / 误判」反馈按钮并绑定 **`job_id` 与 `trace_id`** 落库（与 `8.1.3` 数据模型对齐），让每一条吐槽都能精准回溯到当时的检索与推理现场。",
             "**按优先级收敛做微迭代（P0 体验阻断 → P1 准确度 → P2 锦上添花）**：不要贪大求全重构整个系统，集中 1–2 天解决最痛的 3–5 个问题，形成**清晰语义化 Commit 与 Release Note**。",
             "**面试杀手锏故事素材**：比起「我一个人闭门造车做完了」，讲出「**上线内测 → 真实用户反馈发现 XX 盲区 → 查 Trace 定位 → 发版迭代解决并量化改善**」能让面试官瞬间感受到你的产品意识与**闭环交付**能力！",
         ],
         "deepSections": [
             {
                 "title": "为什么「找 5 个人试用 + 改 1 轮」在面试里的加分比多写 500 行代码还高？",
-                "body": "简历海选和面试中，95% 的学生项目都是「写完代码 → 截两张图 → 从此吃灰」。面试官深知这种项目一遇到真实用户就会原形毕露：提交按钮没做防连点、等待 6 秒像页面死机、手机点开全挤成一团、用户贴了中文描述结果规则抽取全失效。哪怕你只请 3–5 位同学或学长真实点一遍，把暴露出的真实问题用清晰的 **Git Commit 闭环修掉**，你的项目立刻从「课程大作业」跨进「上线运营过的产品」梯队。",
+                "body": "写完一个系统后，工程师极易陷入**「开发者诅咒（Curse of Knowledge）」**——因为自己对每行代码、按钮位置和 5 秒异步轮询流程烂熟于心，就下意识假设别人也天然明白怎么用，对显而易见的体验硬伤完全视而不见！简历海选和面试中，95% 的学生项目都是「写完代码 → 截两张图 → 从此吃灰」，一遇到真实用户立刻暴露提交按钮没防连点、等待 6 秒像页面死机、手机端排版挤爆、粘贴带行号日志导致规则失效等问题。哪怕你只请 3–5 位同学或学长真实点一遍，把暴露出的真实问题用清晰的 **Git Commit 闭环修掉**，你的项目立刻从「课程大作业」跨进「上线运营过的产品」梯队。",
             },
             {
                 "title": "从内测收集到 Commit 闭环的 4 步实操法",
                 "body": "别只是在微信里问一句「帮我看看怎么样」，用工程化方式把内测价值榨干：",
                 "bullets": [
                     "**① 定向设计试用任务（3–5 人覆盖不同视角）**：找 1–2 位做后端的学长（挑架构和边界的刺）、2 位同学（用小白视角挑交互和理解成本的刺），每人只需 3 分钟：点 1 个预置案例 + 自己随便输一段报错 + 故意点两下乱输测试边界。",
-                    "**② 落库可回溯反馈（`feedback` 关联 `trace_id`）**：在结果卡片上提供一键「准确 / 误判」+ 可选短评，提交时自动带上 `trace_id` 存入数据库，做到**每一条用户差评都有完整 Trace 现场**，绝不靠猜。",
+                    "**② 落库可回溯反馈（`user_feedback` 关联 `job_id` + `trace_id`）**：在结果卡片上提供一键「准确 / 误判」+ 可选短评，提交时自动带上当次任务的 **`job_id` 与 `trace_id`** 写入 PostgreSQL 的 **`user_feedback`** 表，做到**每一条用户差评都有完整 Trace 现场**，绝不靠猜。",
                     "**③ 问题 P0/P1/P2 分级与快速收敛**：把收集到的 8–10 条问题按严重度排序：先修 **P0 阻断项**（如轮询期间无阶段进度提示让人以为卡死、超长文本撑爆卡片、移动端错位），再修 **P1 效果项**（如补充常见中文/混合报错正则、高亮版本差异），暂缓 P2 锦上添花需求。",
                     "**④ 原子化语义 Commit + 迭代对比记录**：每个修复对应 1 条规范 Commit（`fix(...)` / `feat(...)`）和**回归单测**，打上 `v1.0.1` 小版本标签，把「用户反馈 → 修复前/后对比」记入项目日志，直接变成面试现成素材。",
                 ],
@@ -1029,6 +1497,54 @@ V12_W9_W13_NOTES: dict[str, dict[str, Any]] = {
                 "body": "IssueLens 线上内测收集了 5 位同学与学长的 11 条反馈：暴露出「等待 Agent 的 4 秒白屏焦虑」、「复制堆栈带 GitHub 行号前缀导致正则漏抽」以及「移动端表格横向溢出」3 个真实痛点。随后在 1 天内通过 4 个清晰语义 Commit 完成 `v1.0.1` 微迭代并补齐回归单测，全部留档于 GitHub。",
             },
         ],
+        "codeLang": "python",
+        "codeExample": (
+            "from typing import Literal\n"
+            "from pydantic import BaseModel, Field\n"
+            "from fastapi import Depends\n\n"
+            "class FeedbackIn(BaseModel):\n"
+            "    job_id: str\n"
+            "    trace_id: str\n"
+            "    rating: Literal[\"helpful\", \"misclassified\"]\n"
+            "    comment: str = Field(default=\"\", max_length=500)\n\n"
+            "@app.post(\"/api/v1/feedback\", status_code=201)\n"
+            "async def submit_user_feedback(body: FeedbackIn, db: AsyncSession = Depends(get_db)):\n"
+            "    # 落库 user_feedback（与 8.1.3 表模型一致），强绑定 job_id + trace_id\n"
+            "    row = UserFeedback(\n"
+            "        job_id=body.job_id,\n"
+            "        trace_id=body.trace_id,\n"
+            "        rating=body.rating,\n"
+            "        comment=body.comment.strip(),\n"
+            "    )\n"
+            "    db.add(row)\n"
+            "    await db.commit()\n"
+            "    return {\"id\": row.id, \"trace_id\": row.trace_id}\n\n"
+            "# 收到差评后 1 条 SQL 还原完整推理现场：\n"
+            "# SELECT f.rating, f.comment, t.step, t.tool_name, t.status\n"
+            "# FROM user_feedback f JOIN agent_traces t ON f.trace_id = t.trace_id\n"
+            "# WHERE f.rating = 'misclassified' ORDER BY f.created_at DESC, t.step;"
+        ),
+        "codeDiff": {
+            "title": "内测反馈闭环：微信口头收吐槽 + 糊弄提交 vs user_feedback(job_id+trace_id) + 回归单测闭环",
+            "lang": "python",
+            "badTitle": "❌ 翻车写法：口头问一句「好用吗」，改完混成一个 update stuff 提交且无回归测试",
+            "badCode": (
+                "# 既没有 user_feedback 落库，也没记录 job_id / trace_id，\n"
+                "# 听说「好像判错了」就盲目拍脑袋改 Prompt，改好一条坏三条！\n"
+                "# git commit -m \"update stuff and fix bug\""
+            ),
+            "badWhy": "缺少 `job_id` + `trace_id` 锚定根本无法还原误判发生在检索层还是 Agent 层；盲改 Prompt 极易引发回归退化，Git 历史也看不出工程化迭代轨迹。",
+            "goodTitle": "✅ 生产级写法：user_feedback 强关联 job_id + trace_id → 查 Trace 定位 → 补回归单测 + 语义 Commit",
+            "goodCode": (
+                "# 1. 前端反馈落库 user_feedback(job_id, trace_id, rating, comment)\n"
+                "# 2. 用 trace_id 联查 agent_traces 定位根因（如带 GitHub 行号前缀的堆栈漏抽）\n"
+                "def test_github_line_number_prefix_stripped():  # Bad Case 脱敏固化为回归单测\n"
+                "    sig = extract_signals(\"12 | ValidationError: pydantic 2.10.3\")\n"
+                "    assert sig.pydantic_version == \"2.10.3\" and \"ValidationError\" in sig.exceptions\n"
+                "# 3. 原子语义 Commit: fix(rules): strip line-number prefix before regex extraction"
+            ),
+            "goodWhy": "每一条用户差评都能秒级回溯到真实执行现场，修复结果固化进自动化回归测试和语义化 Commit，成为面试最有说服力的产品闭环证据。",
+        },
         "interviewTree": [
             {
                 "tier": "一面基础",
@@ -1044,11 +1560,11 @@ V12_W9_W13_NOTES: dict[str, dict[str, Any]] = {
                 "tier": "二面深挖",
                 "q": "当内测用户反馈「这条分诊判错了」时，你是如何快速复现定位而不是盲目改 Prompt 的？",
                 "keyPoints": [
-                    "feedback 关联 trace_id",
+                    "user_feedback 关联 job_id + trace_id",
                     "Trace 现场",
                     "回归单测",
                 ],
-                "a": "前端的反馈按钮在落库 `feedback` 表时强制关联了当次请求的 `trace_id`。拿到用户差评后，我直接用 `trace_id` 拉出 `agent_traces` 和检索日志还原完整现场，精准区分是规则抽取失真、三路召回漏掉，还是 Agent 推理越界；修复后把该 Bad Case 脱敏加进回归单测集，防止后续改 Prompt 再退化。",
+                "a": "前端的反馈按钮在落库 `user_feedback` 表时强制关联了当次任务的 `job_id` 与 `trace_id`。拿到用户差评后，我直接用 `trace_id` 拉出 `agent_traces` 和检索日志还原完整现场，精准区分是规则抽取失真、三路召回漏掉，还是 Agent 推理越界；修复后把该 Bad Case 脱敏加进回归单测集，防止后续改 Prompt 再退化。",
             },
             {
                 "tier": "三面工程",
@@ -1062,7 +1578,7 @@ V12_W9_W13_NOTES: dict[str, dict[str, Any]] = {
             },
         ],
         "interviewStandard": [
-            "IssueLens 上线后我邀请了多位同学和学长做真实内测，通过绑定 `trace_id` 的反馈闭环暴露出等待期状态不透明、带行号噪声堆栈漏抽等盲区。",
+            "IssueLens 上线后我邀请了多位同学和学长做真实内测，通过 `user_feedback` 绑定 `job_id` 与 `trace_id` 的反馈闭环，暴露出等待期状态不透明、带行号噪声堆栈漏抽等盲区。",
             "我按 P0/P1 优先级快速收敛，用原子化语义 Commit 和新增回归单测完成了 `v1.0.1` 微迭代，把项目从自测可运行打磨成有真实用户反馈闭环的线上系统。",
         ],
     },
@@ -1094,7 +1610,7 @@ V12_W9_W13_NOTES: dict[str, dict[str, Any]] = {
                 "title": "7 条高频排障命令的实战解读与隐藏考点",
                 "body": "不仅要会敲这 7 条命令，更要读懂输出里真正关键的指标：",
                 "bullets": [
-                    "**① `docker compose logs -f --tail=100` + `grep / tail`**：排障第一站！用 `--tail=100` 避免历史刷屏，配合 `grep -C 5` 打印报错前后 5 行堆栈，或结合 `jq` 解析结构化 JSON 日志筛选 `\"level\":\"ERROR\"` 与目标 `trace_id`。",
+                    "**① `docker compose logs -f --tail=200 --since=15m` + `grep / tail`**：排障第一站！线上长跑容器绝不能裸敲 `docker compose logs -f`（会倾泻数百万行历史日志直接刷爆并卡死 SSH 终端），必须加 **`--tail=200 --since=15m`** 截断窗口，配合 `grep -C 5` 打印报错前后 5 行堆栈，或结合 `jq` 解析结构化 JSON 日志筛选 `\"level\":\"ERROR\"` 与目标 `trace_id`。",
                     "**② `docker stats`**：实时监控每个容器的 `CPU %`、`MEM USAGE / LIMIT` 与网络/磁盘 IO，1 秒锁定是 PG 索引查询吃满 CPU，还是 Worker 出现内存泄漏。",
                     "**③ `free -h`（必考：`free` vs `available`）**：Linux 眼里「闲着不用的内存是浪费」，会拿来当 **`buff/cache`（Page Cache）** 缓存磁盘热点页；应用需要内存时内核瞬间回收。所以 `free` 很小完全正常，真正看健康度要看 **`available`** 列以及 Swap 是否被疯狂吃满。",
                     "**④ `top` / `htop`**：重点看三项——**`load average`**（1/5/15 分钟平均活跃+等待 IO 进程数，2 核机器持续 > 2 说明过载）、`%us`（用户态代码吃满，如死循环/正则回溯）与 **`%wa`**（磁盘 IO 等待高，如疯狂刷 Swap 或慢 SQL 全表扫）。",
@@ -1104,13 +1620,34 @@ V12_W9_W13_NOTES: dict[str, dict[str, Any]] = {
             },
             {
                 "title": "最容易踩的 2 个坑：删了大日志文件磁盘空间却不释放 & 看不懂容器 Exit Code 137",
-                "body": "① **`rm -f app.log` 之后 `df -h` 空间纹丝不动**：因为进程还持有该文件的**打开文件描述符（FD）**，空间要等进程关闭句柄才会真回收（可用 **`lsof | grep deleted`** 查出）！线上清空正在写的大日志正确做法是 **`truncate -s 0`** 或优雅 reload。② **看到容器 `Exited (137)` / OOM Killer 不知所以然**：`137 = 128 + 9`（`SIGKILL`），十有八九是触发了内存超限强杀 内存超限被内核强杀，立刻用 `docker inspect` 查 `OOMKilled: true` 和宿主机 `dmesg -T | grep -i oom` 实锤！",
+                "body": "① **`rm -f app.log` 之后 `df -h` 空间纹丝不动**：因为运行中的进程还持有该文件的**打开文件描述符（FD）**，`rm` 只是移除了目录项，空间要等进程关闭句柄才会真回收（可用 **`lsof | grep deleted`** 查出）！线上应急清空正在写的大日志正确做法是 **`truncate -s 0 /var/log/issuelens/app.log`** 原地截断；长期治理则配置 **`logrotate` + 信号重开句柄（向 Nginx/应用进程发送 `SIGUSR1` / `SIGHUP` 重新打开新日志文件）** 或容器 `stdout` 的 `json-file` 轮转。② **看到容器 `Exited (137)` / OOM Killer 不知所以然**：`137 = 128 + 9`（`SIGKILL`），十有八九是触发了内存超限被内核强杀，立刻用 `docker inspect` 查 `OOMKilled: true` 和宿主机 `dmesg -T | grep -i oom` 实锤！",
             },
             {
                 "title": "在 IssueLens 线上容器排障演练里的落地实践",
-                "body": "在 2C2G/2C4G 轻量云上线 IssueLens 的压测过程中，我用 `docker stats` 监控 PG 加载 pgvector 索引时的内存水位，用 `ss -tulpn` 复核无多余公网端口暴露，并用 `docker compose logs --tail=200 | grep <trace_id>` 演练了从前端报错到定位 Worker 超时的 60 秒排障闭环。",
+                "body": "在 2C2G/2C4G 轻量云上线 IssueLens 的压测过程中，我用 `docker stats` 监控 PG 加载 pgvector 索引时的内存水位，用 `ss -tulpn` 复核无多余公网端口暴露，并用 `docker compose logs --tail=200 --since=15m | grep <trace_id>` 演练了从前端报错到定位 Worker 超时的 60 秒排障闭环。",
             },
         ],
+        "codeDiff": {
+            "title": "线上排障与清日志：裸看全量日志 + rm 留僵尸句柄 vs 限窗查看 + truncate / logrotate 安全回收",
+            "lang": "bash",
+            "badTitle": "❌ 翻车命令：裸跑全量 logs 卡死终端 + 直接 rm 删大日志空间 1 字节不释放",
+            "badCode": (
+                "# 坑 1：长跑一个月的容器无限制拉取全量日志，瞬间倾泻数百万行卡死 SSH\n"
+                "docker compose logs -f api\n\n"
+                "# 坑 2：进程仍持打开文件描述符(FD)，rm 后 df -h 依然 99% 报警！\n"
+                "rm -f /var/log/issuelens/app.log"
+            ),
+            "badWhy": "无 `--tail`/`--since` 会刷爆带宽与终端；对正在被写入的日志文件执行 `rm -f` 只删除目录项而不释放 inode 磁盘块（直到进程退出或重开句柄）。",
+            "goodTitle": "✅ 生产级命令：--tail=200 --since=15m 精准排查 + truncate -s 0 原地清空 / logrotate 重开句柄",
+            "goodCode": (
+                "# 1. 限制行数与时间窗，精准过滤 trace_id\n"
+                "docker compose logs -f --tail=200 --since=15m api | grep -C 5 'tr_9f2a8c'\n\n"
+                "# 2. 应急原地清空且不断开进程 FD（立刻释放空间）\n"
+                "truncate -s 0 /var/log/issuelens/app.log\n"
+                "# 排查已删未释放句柄：lsof | grep deleted  |  长期治理：logrotate + kill -USR1 / SIGHUP"
+            ),
+            "goodWhy": "兼顾终端响应与瞬时磁盘止血，长期配合 `logrotate` + `SIGUSR1`/`SIGHUP` 重开句柄或 Docker `json-file` 日志轮转根治磁盘打满。",
+        },
         "interviewTree": [
             {
                 "tier": "一面基础",
@@ -1842,7 +2379,7 @@ V12_W9_W13_NOTES: dict[str, dict[str, Any]] = {
             },
             {
                 "title": "最容易踩的 2 个坑：pgvector HNSW 后过滤导致召回数量不足 & 忽略「跨版本/链式重复」标注口径",
-                "body": "① **向量检索先取 Top-20 再做 `created_at < t` 的 HNSW 后过滤（Post-filtering）**：如果目标 Issue 创建较早，全局最近的 20 条里可能有 18 条都是未来的 Issue，后过滤完只剩 2 条，导致评测严重失真！解法是开启 **`pgvector 迭代扫描`**（0.8+ `Iterative Scan`）或启用**过采样与 `ef_search`** 放大（先取 Top-100 再按时间过滤）保证有效历史候选充足。② **重复链（A 重复 B，B 又重复 C）**：历史标注中常出现传递链，评测口径需提前把连通的 Duplicate 簇归并到 Canonical 根 Issue，避免命中同簇更早的根单却被误算为 Miss。",
+                "body": "① **向量检索先取 Top-20 再做 `created_at < t` 的 HNSW 后过滤（Post-filtering）导致召回饥饿**：如果目标 Issue 创建较早，全图最近的 20 条里可能有 18 条都是晚于 `t` 的未来 Issue，后过滤完只剩 2 条甚至为空，导致早期样本评测严重失真！解法是升级启用 **`pgvector 0.8+` 的迭代扫描（`SET LOCAL hnsw.iterative_scan = relaxed_order;`）**——当后过滤筛掉大量未来节点、有效结果不足 K 条时，索引引擎会自动继续沿 HNSW 图扩展游走直到凑够 K 条满足 `WHERE created_at < t` 的合法历史候选（兼顾召回率与略放宽排序的性能）；同时可配合**过采样与放大 `hnsw.ef_search`** 兜底保证有效候选充足。② **重复链（A 重复 B，B 又重复 C）**：历史标注中常出现传递链，评测口径需提前把连通的 Duplicate 簇归并到 Canonical 根 Issue，避免命中同簇更早的根单却被误算为 Miss。",
             },
             {
                 "title": "在 IssueLens 时序防泄露评测脚本里的落地实践",
