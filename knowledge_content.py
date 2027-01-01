@@ -11,6 +11,8 @@ Fixes ALL Critic findings:
 from __future__ import annotations
 
 import copy
+import hashlib
+from pathlib import Path
 from typing import Any
 
 from knowledge_pillars import DEEP_TEXTBOOK_NOTES
@@ -18,7 +20,36 @@ from knowledge_deep_v3 import enrich_note_v3
 from knowledge_v4_unique import apply_v4_unique_enrichment
 from knowledge_textbook_v11 import apply_v11_master_textbook
 
-# 28 unique HD studio infographics (16 unique Desktop PNGs + 12 Downloads PDF PNGs)
+_WEB_DIR = Path(__file__).resolve().parent / "web"
+_ASSET_HASH_CACHE: dict[str, str] = {}
+
+
+def version_static_asset_path(path: str) -> str:
+    """Append a short content SHA-256 (?v=<hash8>) to static ./assets/ image paths to bust stale browser disk caches."""
+    p = str(path or "").strip()
+    if not p or "?" in p or not p.startswith(("./assets/", "assets/")):
+        return p
+    if p not in _ASSET_HASH_CACHE:
+        rel = p.lstrip("./")
+        fp = _WEB_DIR / rel
+        if fp.is_file():
+            h = hashlib.sha256(fp.read_bytes()).hexdigest()[:8]
+            _ASSET_HASH_CACHE[p] = f"{p}?v={h}"
+        else:
+            _ASSET_HASH_CACHE[p] = p
+    return _ASSET_HASH_CACHE[p]
+
+
+def get_versioned_real_images(code: str) -> list[dict[str, str]]:
+    """Return deep-copied realImages for a node with content-hashed static URLs."""
+    imgs = copy.deepcopy(REAL_DIAGRAM_MAP.get(code, []))
+    for img in imgs:
+        if img.get("type") == "static" and img.get("path"):
+            img["path"] = version_static_asset_path(img["path"])
+    return imgs
+
+
+# 28 unique HD studio infographics (16 unique Desktop PNGs + 12 Downloads PDF PNGs) + 18 Studio WebP diagrams
 REAL_DIAGRAM_MAP: dict[str, list[dict[str, str]]] = {
     # W01 Desktop Diagrams
     "1.1.1": [{"type": "desktop", "path": "每日学习笔记/W01/Day01-2026-12-07/assets/01-uv-vs-pip.png", "caption": "uv vs pip 依赖解析与 uv.lock 锁文件对比（桌面讲义原图）"}],
@@ -701,7 +732,7 @@ def get_rich_note(node: dict[str, Any]) -> dict[str, Any]:
 
         base["intuition"] = f"本节聚焦「**{title}**」——{base['intuition']}"
 
-    real_imgs = copy.deepcopy(REAL_DIAGRAM_MAP.get(code, []))
+    real_imgs = get_versioned_real_images(code)
     rich = {
         "isPillar": is_pillar,
         "stars": stars,

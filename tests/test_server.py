@@ -250,7 +250,10 @@ class ServerIntegrationTest(unittest.TestCase):
             headers={"Authorization": "Bearer tok_0123456789abcdef0123456789ab"},
         )
         self.assertEqual(st_studio_ok, 200)
-        self.assertEqual({k.lower(): v for k, v in hdrs_studio.items()}.get("content-type"), "image/webp")
+        studio_hdrs_l = {k.lower(): v for k, v in hdrs_studio.items()}
+        self.assertEqual(studio_hdrs_l.get("content-type"), "image/webp")
+        self.assertEqual(studio_hdrs_l.get("cache-control"), "private, no-cache")
+        self.assertTrue(bool(studio_hdrs_l.get("etag")))
         self.assertGreater(len(body_studio), 10000)
 
         import urllib.parse
@@ -496,16 +499,21 @@ class CatalogTeachTestAlignmentTest(unittest.TestCase):
         self.assertGreaterEqual(len(nodes), 158)
         missing_imgs = []
         missing_files = []
+        missing_version = []
         for n in nodes:
             imgs = (n.get("rich") or {}).get("realImages") or []
             if not imgs:
                 missing_imgs.append(n["code"])
             for img in imgs:
                 if img.get("type") == "static":
-                    fp = server.WEB_DIR / str(img.get("path", "")).lstrip("./")
+                    raw_path = str(img.get("path", ""))
+                    if "?v=" not in raw_path:
+                        missing_version.append((n["code"], raw_path))
+                    fp = server.WEB_DIR / raw_path.split("?", 1)[0].lstrip("./")
                     if not fp.is_file():
                         missing_files.append((n["code"], str(fp)))
         self.assertEqual(missing_imgs, [], f"Nodes missing realImages: {missing_imgs}")
+        self.assertEqual(missing_version, [], f"Static diagrams missing ?v= cache buster: {missing_version}")
         self.assertEqual(missing_files, [], f"Missing static diagram files: {missing_files}")
 
     def test_all_92_hot100_guides_valid_code_links_and_animations(self) -> None:
@@ -545,7 +553,9 @@ class CatalogTeachTestAlignmentTest(unittest.TestCase):
             diag = g.get("diagram") or {}
             self.assertTrue(diag.get("path"), f"{pid} missing diagram")
             if diag.get("type") == "static":
-                fp = server.WEB_DIR / str(diag["path"]).lstrip("./")
+                raw_path = str(diag["path"])
+                self.assertIn("?v=", raw_path, f"Hot 100 static diagram missing ?v= for {pid}: {raw_path}")
+                fp = server.WEB_DIR / raw_path.split("?", 1)[0].lstrip("./")
                 self.assertTrue(fp.is_file(), f"Missing static diagram for {pid}: {fp}")
 
     def test_glossary_covers_critical_jargon_and_scopes(self) -> None:

@@ -1538,8 +1538,11 @@ class StudyHandbookHandler(BaseHTTPRequestHandler):
             or route.startswith("/assets/pdf_figs/")
             or route.startswith("/assets/studio_figs/")
         )
+        is_versioned_fig = route.startswith("/assets/pdf_figs/") or route.startswith("/assets/studio_figs/")
         is_static_image = file_path.suffix.lower() in (".jpg", ".jpeg", ".png", ".webp", ".gif", ".svg", ".ico")
-        if is_private_asset:
+        if is_versioned_fig:
+            cc = "private, no-cache"
+        elif is_private_asset:
             cc = "private, max-age=86400" if is_auth_enabled() else "private, max-age=3600"
         elif is_static_image:
             cc = "public, max-age=604800"

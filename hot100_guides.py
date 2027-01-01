@@ -393,8 +393,11 @@ def get_hot100_guide(problem_id: str, hot100_weeks: list[dict[str, Any]] | None 
             })
     g["similarProblems"] = similar
 
-    # 3. Matched HD diagram
+    # 3. Matched HD diagram (with content-hash ?v= cache busting for static assets)
     if not g.get("diagram"):
         g["diagram"] = _pick_diagram(problem_id, lc_nums)
+    if g.get("diagram", {}).get("type") == "static" and g["diagram"].get("path"):
+        from knowledge_content import version_static_asset_path
+        g["diagram"]["path"] = version_static_asset_path(g["diagram"]["path"])
 
     return g
